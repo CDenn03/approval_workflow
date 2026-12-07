@@ -103,7 +103,8 @@ async def fetch_comments_resolved(
 
 
 async def fetch_pending_queue(
-    session: AsyncSession, *, module_slug: str | None = None
+    session: AsyncSession, *, module_slug: str | None = None,
+    allowed_modules: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     sql = """
         SELECT id, module_id, module_slug, module_name, record_id, request_type,
@@ -116,6 +117,9 @@ async def fetch_pending_queue(
     if module_slug:
         sql += " WHERE module_slug = :module_slug"
         params["module_slug"] = module_slug
+    if allowed_modules is not None and not module_slug:
+        sql += " WHERE module_slug = ANY(CAST(:allowed_modules AS text[]))"
+        params["allowed_modules"] = allowed_modules
     sql += " ORDER BY submitted_on, id"
     result = await session.execute(text(sql), params)
     return [dict(row._mapping) for row in result]

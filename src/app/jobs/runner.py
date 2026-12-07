@@ -17,6 +17,7 @@ import sys
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
+from app.identity.service import cleanup_auth_state
 from app.jobs import service
 
 
@@ -43,7 +44,9 @@ async def _run(command: str, *, execute_prune: bool) -> dict:
     factory = _session_factory(settings.database_url)
     async with factory() as session:
         if command == "expire":
-            return await service.expire_stale_requests(session, actor)
+            result = await service.expire_stale_requests(session, actor)
+            result["auth_cleanup"] = await cleanup_auth_state(session)
+            return result
         if command == "cleanup-drafts":
             return await service.cleanup_stale_drafts(session, actor)
         if command == "ensure-partitions":

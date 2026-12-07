@@ -101,19 +101,19 @@ async def replace_steps(
     steps: list[dict],
 ) -> list[ModuleApprovalStep]:
     actor.require(Permission.MODULE_CONFIGURE)
-    module = await get_module(session, actor, slug)
+    module = await session.scalar(select(Module).where(Module.slug == slug).with_for_update())
+    if module is None:
+        raise DomainError("Unknown module", status_code=404)
     if module.deleted_at is not None:
         raise DomainError("Module is retired")
 
-    existing = await session.scalars(
+    existing = list(await session.scalars(
         select(ModuleApprovalStep).where(ModuleApprovalStep.module_id == module.id)
-    )
-    for row in existing:
-        await session.delete(row)
-    await session.flush()
-
+    ))
+    keys_by_number = {row.step_number: row.permission_key for row in existing}
     created: list[ModuleApprovalStep] = []
     seen_numbers: set[int] = set()
+    seen_keys: set[str] = set()
     for step in steps:
         number = int(step["step_number"])
         name = str(step["name"]).strip()
@@ -134,15 +134,23 @@ async def replace_steps(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
         seen_numbers.add(number)
+        key = step.get("permission_key") or keys_by_number.get(number) or f"step_{number}"
+        if key == "review" or key in seen_keys:
+            raise DomainError("Step permission keys must be unique and cannot use 'review'", status_code=422)
+        seen_keys.add(key)
         row = ModuleApprovalStep(
             module_id=module.id,
             step_number=number,
             name=name,
+            permission_key=key,
             is_active=is_active,
         )
-        session.add(row)
         created.append(row)
 
+    for row in existing:
+        await session.delete(row)
+    await session.flush()
+    session.add_all(created)
     await session.commit()
     return await list_steps(session, actor, slug)
 

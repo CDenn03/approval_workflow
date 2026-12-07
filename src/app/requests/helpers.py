@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.models import ApprovalRequest
+from app.permissions import legacy_step_key
 
 
 def is_last_step(request: ApprovalRequest) -> bool:
@@ -26,3 +27,12 @@ def current_step_name(request: ApprovalRequest) -> str | None:
             name = entry.get("name")
             return str(name) if name is not None else None
     return None
+
+
+
+def current_step_key(request: ApprovalRequest) -> str:
+    name = current_step_name(request)
+    if name is None:
+        return "review"
+    step = request.step_plan[request.current_step - 1]
+    return step.get("permission_key") or legacy_step_key(name)

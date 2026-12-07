@@ -14,12 +14,13 @@ from app.models import (
     ApprovalHistory,
     ApprovalRequest,
     ApprovalStepDecision,
+    Module,
     Comment,
 )
 from app.modules.registry import get_handler
 from app.payload import assert_payload_size
 from app.permissions import Permission
-from app.requests.helpers import current_step_name, is_last_step, is_resubmittable
+from app.requests.helpers import current_step_key, is_last_step, is_resubmittable
 from app.resolved import (
     fetch_comments_resolved,
     fetch_decisions_resolved,
@@ -49,16 +50,11 @@ async def get_request(
     request = await session.get(ApprovalRequest, request_id)
     if request is None:
         raise DomainError("Request not found", status_code=status.HTTP_404_NOT_FOUND)
-    if request.requested_by_id != actor.id and not _can_review(actor):
-        raise DomainError("Request not found", status_code=status.HTTP_404_NOT_FOUND)
+    if request.requested_by_id != actor.id:
+        slug = await module_slug_for(session, request.module_id)
+        if not actor.can_review_module(slug):
+            raise DomainError("Request not found", status_code=status.HTTP_404_NOT_FOUND)
     return request
-
-
-def _can_review(actor: Actor) -> bool:
-    return (
-        Permission.REQUEST_DECIDE in actor.permissions
-        or bool(actor.step_permissions)
-    )
 
 
 async def assert_can_view_request(
@@ -83,17 +79,16 @@ async def list_my_requests(
 async def list_pending_queue(
     session: AsyncSession, actor: Actor, *, module_slug: str | None = None
 ) -> list[dict]:
-    if not _can_review(actor) and Permission.REQUEST_VIEW not in actor.permissions:
-        raise DomainError(
-            "Missing permission: request.view or request.decide",
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
-    if not _can_review(actor):
-        raise DomainError(
-            "Missing permission: request.decide",
-            status_code=status.HTTP_403_FORBIDDEN,
-        )
-    return await fetch_pending_queue(session, module_slug=module_slug)
+    actor.require(Permission.REQUEST_VIEW)
+    allowed_modules = None
+    if not actor.can_view_all_requests():
+        slugs = await session.scalars(select(Module.slug))
+        allowed_modules = [slug for slug in slugs if actor.can_review_module(slug)]
+        if not allowed_modules or (module_slug and module_slug not in allowed_modules):
+            raise DomainError("Missing permission to review this queue", status_code=403)
+    return await fetch_pending_queue(
+        session, module_slug=module_slug, allowed_modules=allowed_modules
+    )
 
 
 async def submit_direct(
@@ -107,6 +102,7 @@ async def submit_direct(
     request_reason: str | None,
 ) -> ApprovalRequest:
     actor.require(Permission.REQUEST_SUBMIT)
+    actor.require_request_type(module_slug, request_type)
     assert_payload_size(payload)
     try:
         module = await module_by_slug(session, module_slug)
@@ -163,7 +159,6 @@ async def list_decisions(
 async def list_comments(
     session: AsyncSession, actor: Actor, request_id: int
 ) -> list[dict]:
-    actor.require(Permission.COMMENT_VIEW)
     await assert_can_view_request(session, actor, request_id)
     return await fetch_comments_resolved(session, request_id)
 
@@ -228,8 +223,7 @@ async def _require_reviewer(session: AsyncSession, actor: Actor, request: Approv
             status_code=status.HTTP_403_FORBIDDEN,
         )
     slug = await module_slug_for(session, request.module_id)
-    step_name = current_step_name(request) or "Review"
-    actor.require_decide_step(slug, step_name)
+    actor.require_decide_step(slug, current_step_key(request))
 
 
 async def _copy_to_draft(session: AsyncSession, request: ApprovalRequest) -> None:
@@ -562,7 +556,9 @@ async def resubmit_request(
                 status_code=status.HTTP_409_CONFLICT,
             )
 
-        handler = get_handler(await module_slug_for(session, request.module_id))
+        slug = await module_slug_for(session, request.module_id)
+        actor.require_request_type(slug, request.request_type)
+        handler = get_handler(slug)
         outcome, outcome_reason = await handler.assess_approval_target(session, request)
         if outcome in {"expired", "conflicted"}:
             await _close_without_decision(

@@ -22,6 +22,21 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://approval_app:approval_app@db:5432/approval
       DEBUG: "false"
+      AUTH_KEY_DIR: /run/approval/auth
+      AUTH_SIGNING_KID: ${AUTH_SIGNING_KID:-current}
+      AUTH_BROWSER_ORIGIN: ${AUTH_BROWSER_ORIGIN:-}
+      AUTH_ISSUER: ${AUTH_ISSUER:-approval-workflow}
+      AUTH_AUDIENCE: ${AUTH_AUDIENCE:-approval-workflow-api}
+      AUTH_ACCESS_SECONDS: ${AUTH_ACCESS_SECONDS:-600}
+      AUTH_IDLE_SECONDS: ${AUTH_IDLE_SECONDS:-86400}
+      AUTH_SESSION_SECONDS: ${AUTH_SESSION_SECONDS:-604800}
+    volumes:
+      - type: bind
+        source: ${AUTH_KEY_DIR:-./tmp/auth}
+        target: /run/approval/auth
+        read_only: true
+        bind:
+          selinux: Z
     depends_on:
       db:
         condition: service_healthy

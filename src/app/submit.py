@@ -103,6 +103,7 @@ async def create_submitted_request(
 ) -> ApprovalRequest:
     """Validate and insert a request (pending or auto-approved). Caller owns txn."""
     actor.require(Permission.REQUEST_SUBMIT)
+    actor.require_request_type(module.slug, request_type)
     assert_payload_size(new_data)
 
     handler = get_handler(module.slug)

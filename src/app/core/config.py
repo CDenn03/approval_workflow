@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,14 @@ class Settings(BaseSettings):
     # Separate connection for partition drops (maintenance role).
     maintenance_database_url: str | None = None
     debug: bool = False
+    auth_key_dir: Path = Path("tmp/auth")
+    auth_signing_kid: str = Field(default="current", pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    auth_issuer: str = "approval-workflow"
+    auth_audience: str = "approval-workflow-api"
+    auth_browser_origin: str | None = None
+    auth_access_seconds: int = Field(default=600, gt=0)
+    auth_idle_seconds: int = Field(default=86_400, gt=0)
+    auth_session_seconds: int = Field(default=604_800, gt=0)
     draft_retention_days: int | None = 30
     default_pending_expiry_days: int | None = 30
     expiry_batch_limit: int = Field(default=500, ge=1)

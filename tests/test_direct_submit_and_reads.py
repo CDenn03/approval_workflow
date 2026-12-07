@@ -33,6 +33,8 @@ def _owner(users: dict[str, int]) -> dict[str, str]:
         Permission.REQUEST_VIEW,
         Permission.COMMENT_VIEW,
         Permission.COMMENT_CREATE,
+        "request.submit.cars.delete",
+        "request.submit.cars.restore",
     )
 
 
@@ -126,10 +128,9 @@ async def test_step_scoped_decide_permission(
     )
     request = submitted.json()
 
-    step_headers = {
-        "X-User-Id": str(users["collaborator"]),
-        "X-Permissions": "request.view,request.decide.cars.Supervisor",
-    }
+    step_headers = auth_headers(
+        users["collaborator"], Permission.REQUEST_VIEW, "request.decide.cars.step_10",
+    )
     approved = await client.post(
         f"/requests/{request['id']}/approve",
         headers=step_headers,

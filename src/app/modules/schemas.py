@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class ModuleStepBody(BaseModel):
     step_number: int = Field(ge=1)
     name: str = Field(min_length=1)
+    permission_key: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,79}$")
     is_active: bool = True
 
 
@@ -30,6 +31,7 @@ class ModuleStepResponse(BaseModel):
     module_id: int
     step_number: int
     name: str
+    permission_key: str
     is_active: bool
 
 

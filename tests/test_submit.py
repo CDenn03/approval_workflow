@@ -43,7 +43,7 @@ async def test_submit_create_pending(
     assert body["unique_key"] == "KDA100A"
     assert body["request_revision_count"] == 1
     assert body["current_step"] == 1
-    assert body["step_plan"][0] == {"step": 1, "name": "Supervisor"}
+    assert body["step_plan"][0] == {"step": 1, "name": "Supervisor", "permission_key": "step_10"}
 
     assert body["rejection_limit"] == 3
     assert body["record_id"] is None

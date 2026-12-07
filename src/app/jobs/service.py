@@ -17,7 +17,7 @@ SYSTEM_JOBS_ACTOR = Actor(
     id=0,
     name="system",
     permissions=frozenset({Permission.JOBS_RUN}),
-    step_permissions=frozenset(),
+    scoped_permissions=frozenset(),
 )
 
 
