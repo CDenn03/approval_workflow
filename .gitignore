@@ -1,18 +1,51 @@
-# Python-generated files
+# Local environment
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python
 __pycache__/
-*.py[oc]
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
 build/
 dist/
 wheels/
-*.egg-info
+*.egg
 
-# Virtual environments
-.venv
-
-# Local env
-.env
-
-# Test / coverage
+# Test / coverage / type checkers
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+
+# UV / packaging caches
+.uv/
+
+# Editors / agents
+.idea/
+.vscode/
+.cursor/
+.claude/
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime / logs
+*.log
+tmp/
+temp/
