@@ -1,0 +1,12 @@
+.venv
+.git
+.claude
+.cursor
+.pytest_cache
+__pycache__
+*.py[oc]
+*.egg-info
+.env
+.coverage
+htmlcov/
+agent-transcripts/
