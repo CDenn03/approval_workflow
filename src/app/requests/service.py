@@ -350,27 +350,28 @@ async def _approve_last_step(
         await session.commit()
         return await session.get(ApprovalRequest, request.id)
 
-    decision = ApprovalStepDecision(
-        approval_request_id=request.id,
-        step_number=request.current_step,
-        request_revision_count=request.request_revision_count,
-        decision="approved",
-        reason=reason,
-        decided_by_id=actor.id,
-    )
-    session.add(decision)
-    await session.flush()
-
+    # Decision + record write share one savepoint so a plate race rolls
+    # both back together (append-only forbids deleting the decision).
+    decision: ApprovalStepDecision | None = None
+    record_id: int | None = None
     try:
         async with session.begin_nested():
+            decision = ApprovalStepDecision(
+                approval_request_id=request.id,
+                step_number=request.current_step,
+                request_revision_count=request.request_revision_count,
+                decision="approved",
+                reason=reason,
+                decided_by_id=actor.id,
+            )
+            session.add(decision)
+            await session.flush()
             record_id = await handler.apply_request_write(
                 session, request=request, approver_id=actor.id
             )
     except IntegrityError as error:
         mapped = map_unique_violation(error)
         if mapped is not None and "plate" in mapped.message.lower():
-            await session.delete(decision)
-            await session.flush()
             await _close_without_decision(
                 session,
                 request,
@@ -384,6 +385,7 @@ async def _approve_last_step(
             return await session.get(ApprovalRequest, request.id)
         raise
 
+    assert decision is not None and record_id is not None
     request.status = "approved"
     request.record_id = record_id
     request.reviewed_by_id = actor.id
@@ -586,23 +588,72 @@ async def resubmit_request(
         if step_plan is None:
             step_plan = []
 
-        request.status = "pending"
-        request.current_step = 1
         request.request_revision_count += 1
+        request.current_step = 1
         request.step_plan = step_plan
         request.submitted_on = datetime.now(UTC)
-        session.add(
-            ApprovalHistory(
-                approval_request_id=request.id,
-                action="resubmitted",
-                from_status="rejected",
-                to_status="pending",
-                request_revision_count=request.request_revision_count,
-                data_snapshot=request.new_data,
-                acted_by_id=actor.id,
+
+        # Policy turned approval off: empty plan has no final step, so
+        # finish here (write record + approved) instead of leaving a
+        # stuck pending request.
+        if len(step_plan) == 0:
+            try:
+                async with session.begin_nested():
+                    record_id = await handler.apply_request_write(
+                        session, request=request, approver_id=actor.id
+                    )
+            except IntegrityError as error:
+                mapped = map_unique_violation(error)
+                if mapped is not None and "plate" in mapped.message.lower():
+                    await _close_without_decision(
+                        session,
+                        request,
+                        status_value="conflicted",
+                        action="conflicted",
+                        reason="Number plate already exists",
+                        actor_id=actor.id,
+                        copy_draft=True,
+                    )
+                    await session.commit()
+                    loaded = await session.get(ApprovalRequest, request_id)
+                    if loaded is None:
+                        raise DomainError(
+                            "Request not found after resubmit", status_code=500
+                        )
+                    return loaded
+                raise
+
+            now = datetime.now(UTC)
+            request.status = "approved"
+            request.record_id = record_id
+            request.reviewed_by_id = actor.id
+            request.reviewed_on = now
+            session.add(
+                ApprovalHistory(
+                    approval_request_id=request.id,
+                    action="resubmitted",
+                    from_status="rejected",
+                    to_status="approved",
+                    request_revision_count=request.request_revision_count,
+                    data_snapshot=request.new_data,
+                    acted_by_id=actor.id,
+                )
             )
-        )
-        await session.commit()
+            await session.commit()
+        else:
+            request.status = "pending"
+            session.add(
+                ApprovalHistory(
+                    approval_request_id=request.id,
+                    action="resubmitted",
+                    from_status="rejected",
+                    to_status="pending",
+                    request_revision_count=request.request_revision_count,
+                    data_snapshot=request.new_data,
+                    acted_by_id=actor.id,
+                )
+            )
+            await session.commit()
     except DomainError:
         await session.rollback()
         raise
