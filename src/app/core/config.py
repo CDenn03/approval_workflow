@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     expiry_batch_limit: int = Field(default=500, ge=1)
     payload_max_bytes: int = Field(default=262_144, ge=1)
     history_retention_months: int = Field(default=84, ge=1)
+    history_partition_months_ahead: int = Field(default=3, ge=0)
     cars_payload_schema_version: int = Field(default=1, ge=1)
 
 

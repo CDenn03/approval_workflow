@@ -53,7 +53,9 @@ Stub auth headers:
 **Drafts:** open / list / get / edit / discard / collaborators / submit  
 **Requests:** direct submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
 **Modules:** list / get / patch policy / replace steps / retire (expires open requests)  
-**Jobs:** `POST /jobs/expire-requests`, `POST /jobs/cleanup-drafts`, `POST /jobs/maintenance`
+**Jobs:** `POST /jobs/expire-requests`, `POST /jobs/cleanup-drafts`, `POST /jobs/ensure-history-partitions`, `POST /jobs/prune-history?execute=false` (dry-run default; `execute=true` drops old partitions), `POST /jobs/maintenance` (includes ensure + prune preview)
+
+History is monthly-partitioned (`schema/optional-history-partitioning.sql`, Alembic `0002`). Retention defaults to 84 months; prune is DDL and bypasses the append-only trigger by design.
 
 Decisions locked for this project: monolith; no self-approve when
 `requires_approval` is true; controller permission checks; FastAPI +

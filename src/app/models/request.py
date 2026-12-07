@@ -68,7 +68,9 @@ class ApprovalStepDecision(Base):
 class ApprovalHistory(Base):
     __tablename__ = "approval_history"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    # Partitioned by acted_on; PK is (id, acted_on). id still comes from
+    # the shared sequence and stays unique in practice.
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     approval_request_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("approval_requests.id"), nullable=False
     )
@@ -83,5 +85,8 @@ class ApprovalHistory(Base):
     data_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     acted_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"))
     acted_on: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=func.now()
+        DateTime(timezone=True),
+        primary_key=True,
+        nullable=False,
+        server_default=func.now(),
     )

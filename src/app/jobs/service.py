@@ -85,8 +85,66 @@ async def cleanup_stale_drafts(session: AsyncSession, actor: Actor) -> dict:
     }
 
 
+async def ensure_history_partitions(session: AsyncSession, actor: Actor) -> dict:
+    actor.require(Permission.JOBS_RUN)
+    settings = get_settings()
+    months_ahead = settings.history_partition_months_ahead
+    result = await session.execute(
+        text("SELECT ensure_history_partitions(:months)"),
+        {"months": months_ahead},
+    )
+    partitions = [row[0] for row in result]
+    await session.commit()
+    return {
+        "months_ahead": months_ahead,
+        "partitions": partitions,
+    }
+
+
+async def prune_history_partitions(
+    session: AsyncSession, actor: Actor, *, execute: bool = False
+) -> dict:
+    """Drop (or preview) history partitions older than retention.
+
+    Dry-run by default. execute=True is DDL and bypasses the append-only
+    trigger by design — ops-only.
+    """
+    actor.require(Permission.JOBS_RUN)
+    settings = get_settings()
+    retention = settings.history_retention_months
+    result = await session.execute(
+        text(
+            "SELECT partition_name, upper_bound, dropped "
+            "FROM prune_history_partitions(:retention, :execute)"
+        ),
+        {"retention": retention, "execute": execute},
+    )
+    rows = [
+        {
+            "partition_name": row.partition_name,
+            "upper_bound": row.upper_bound.isoformat() if row.upper_bound else None,
+            "dropped": row.dropped,
+        }
+        for row in result
+    ]
+    await session.commit()
+    return {
+        "retention_months": retention,
+        "execute": execute,
+        "partitions": rows,
+    }
+
+
 async def run_maintenance(session: AsyncSession, actor: Actor) -> dict:
     actor.require(Permission.JOBS_RUN)
     expiry = await expire_stale_requests(session, actor)
     drafts = await cleanup_stale_drafts(session, actor)
-    return {"expiry": expiry, "drafts": drafts}
+    partitions = await ensure_history_partitions(session, actor)
+    # Prune stays dry-run inside maintenance; call prune with execute=true separately.
+    prune_preview = await prune_history_partitions(session, actor, execute=False)
+    return {
+        "expiry": expiry,
+        "drafts": drafts,
+        "history_partitions": partitions,
+        "history_prune_preview": prune_preview,
+    }

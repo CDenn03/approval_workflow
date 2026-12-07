@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor, get_actor
@@ -27,6 +27,34 @@ async def cleanup_drafts(
 ) -> dict:
     try:
         return await service.cleanup_stale_drafts(session, actor)
+    except DomainError as error:
+        raise_http(error)
+
+
+@router.post("/ensure-history-partitions")
+async def ensure_history_partitions(
+    actor: Actor = Depends(get_actor),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    try:
+        return await service.ensure_history_partitions(session, actor)
+    except DomainError as error:
+        raise_http(error)
+
+
+@router.post("/prune-history")
+async def prune_history(
+    execute: bool = Query(
+        False,
+        description="If true, drop eligible partitions. Default is dry-run.",
+    ),
+    actor: Actor = Depends(get_actor),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    try:
+        return await service.prune_history_partitions(
+            session, actor, execute=execute
+        )
     except DomainError as error:
         raise_http(error)
 
