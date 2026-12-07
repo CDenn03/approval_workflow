@@ -3,11 +3,17 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.drafts.router import router as drafts_router
-from app.identity.router import admin_router, auth_router
+from app.cars.approval import CarsModuleHandler
+from app.core.errors import DomainError
+from app.identity.admin_router import admin_router
+from app.identity.auth_router import router as auth_router
 from app.jobs.router import router as jobs_router
 from app.modules.router import router as modules_router
-from app.requests.router import router as requests_router
+from app.workflow.drafts.router import router as drafts_router
+from app.workflow.module_handler import register_handler
+from app.workflow.requests.router import router as requests_router
+
+register_handler(CarsModuleHandler())
 
 app = FastAPI(title="Approval workflow", version="0.1.0")
 app.include_router(auth_router)
@@ -16,6 +22,11 @@ app.include_router(drafts_router)
 app.include_router(requests_router)
 app.include_router(modules_router)
 app.include_router(jobs_router)
+
+
+@app.exception_handler(DomainError)
+async def domain_error(request: Request, error: DomainError):
+    return JSONResponse(status_code=error.status_code, content={"detail": error.message})
 
 
 @app.exception_handler(RequestValidationError)

@@ -18,9 +18,9 @@ from alembic import command
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.identity.models import Role, UserSession
+from app.identity.permissions import Permission
 from app.identity.tokens import AccessClaims, issue_access
 from app.main import app
-from app.permissions import Permission
 
 DEFAULT_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/approval"
 DATABASE_URL = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
@@ -108,7 +108,7 @@ _test_sessions: dict[int, tuple[UUID, int, int, datetime]] = {}
 
 @pytest_asyncio.fixture
 async def users(session: AsyncSession) -> AsyncIterator[dict[str, int]]:
-    from app.models import User
+    from app.identity.models import User
 
     role = Role(code=f"test-{uuid4()}")
     session.add(role)

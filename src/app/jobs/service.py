@@ -4,94 +4,16 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Actor
 from app.core.config import get_settings
-from app.errors import DomainError
-from app.models import ApprovalDraft, ApprovalHistory, ApprovalRequest
-from app.permissions import Permission
-
-SYSTEM_JOBS_ACTOR = Actor(
-    id=0,
-    name="system",
-    permissions=frozenset({Permission.JOBS_RUN}),
-    scoped_permissions=frozenset(),
-)
+from app.core.errors import DomainError
+from app.workflow.drafts.cleanup import cleanup_stale_drafts
+from app.workflow.requests.expiry import expire_stale_requests
 
 
-async def expire_stale_requests(session: AsyncSession, actor: Actor) -> dict:
-    actor.require(Permission.JOBS_RUN)
-    settings = get_settings()
-    default_days = settings.default_pending_expiry_days
-
-    limit = settings.expiry_batch_limit
-    candidates = text("SELECT request_id FROM expirable_requests(:days) LIMIT :limit")
-    ids = list(await session.scalars(candidates, {"days": default_days, "limit": limit}))
-    expired: list[int] = []
-
-    for request_id in ids:
-        request = await session.scalar(
-            select(ApprovalRequest)
-            .where(ApprovalRequest.id == request_id)
-            .with_for_update(skip_locked=True)
-            .execution_options(populate_existing=True)
-        )
-        if request is None:
-            continue
-        still_stale = await session.scalar(
-            text("SELECT EXISTS (SELECT 1 FROM expirable_requests(:days) WHERE request_id = :id)"),
-            {"days": default_days, "id": request_id},
-        )
-        if not still_stale:
-            continue
-        from_status = request.status
-        request.status = "expired"
-        session.add(
-            ApprovalHistory(
-                approval_request_id=request.id,
-                action="expired",
-                from_status=from_status,
-                to_status="expired",
-                reason="time-based expiry",
-                request_revision_count=request.request_revision_count,
-                acted_by_id=None,
-            )
-        )
-        expired.append(request.id)
-        await session.flush()
-
-    await session.commit()
-    return {
-        "scanned": len(ids),
-        "expired": expired,
-        "batch_limit": limit,
-    }
-
-
-async def cleanup_stale_drafts(session: AsyncSession, actor: Actor) -> dict:
-    actor.require(Permission.JOBS_RUN)
-    settings = get_settings()
-    days = settings.draft_retention_days
-    if days is None:
-        return {"deleted": [], "retention_days": None, "disabled": True}
-
-    deleted = list(await session.scalars(
-        delete(ApprovalDraft)
-        .where(ApprovalDraft.updated_on < func.now() - func.make_interval(0, 0, 0, days))
-        .returning(ApprovalDraft.id)
-    ))
-    await session.commit()
-    return {
-        "deleted": deleted,
-        "retention_days": days,
-        "disabled": False,
-    }
-
-
-async def ensure_history_partitions(session: AsyncSession, actor: Actor) -> dict:
-    actor.require(Permission.JOBS_RUN)
+async def ensure_history_partitions(session: AsyncSession) -> dict:
     settings = get_settings()
     months_ahead = settings.history_partition_months_ahead
     result = await session.execute(
@@ -122,7 +44,6 @@ def _append_prune_log(payload: dict) -> str | None:
 
 async def prune_history_partitions(
     session: AsyncSession,
-    actor: Actor,
     *,
     execute: bool = False,
     allow_execute: bool = False,
@@ -133,7 +54,6 @@ async def prune_history_partitions(
     runner calls with allow_execute=True on the maintenance DB role and
     appends the result to prune_log_path (outside this database).
     """
-    actor.require(Permission.JOBS_RUN)
     if execute and not allow_execute:
         raise DomainError(
             "Destructive prune is not available on the API connection; "
@@ -170,13 +90,12 @@ async def prune_history_partitions(
     return payload
 
 
-async def run_maintenance(session: AsyncSession, actor: Actor) -> dict:
-    actor.require(Permission.JOBS_RUN)
-    expiry = await expire_stale_requests(session, actor)
-    drafts = await cleanup_stale_drafts(session, actor)
-    partitions = await ensure_history_partitions(session, actor)
+async def run_maintenance(session: AsyncSession) -> dict:
+    expiry = await expire_stale_requests(session)
+    drafts = await cleanup_stale_drafts(session)
+    partitions = await ensure_history_partitions(session)
     prune_preview = await prune_history_partitions(
-        session, actor, execute=False, allow_execute=False
+        session, execute=False, allow_execute=False
     )
     return {
         "expiry": expiry,

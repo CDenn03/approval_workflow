@@ -7,11 +7,10 @@ from fastapi import status
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Actor
-from app.errors import DomainError
-from app.models import Module, ModuleApprovalStep
-from app.modules.registry import get_handler, registered_slugs
-from app.permissions import Permission
+from app.core.errors import DomainError
+from app.identity.actor import Actor
+from app.identity.permissions import Permission
+from app.modules.models import Module, ModuleApprovalStep
 
 _UNSET: Any = object()
 
@@ -157,16 +156,15 @@ async def replace_steps(
 
 async def retire_module(session: AsyncSession, actor: Actor, slug: str) -> Module:
     actor.require(Permission.MODULE_CONFIGURE)
-    module = await get_module(session, actor, slug)
+    module = await session.scalar(select(Module).where(Module.slug == slug).with_for_update())
+    if module is None:
+        raise DomainError("Unknown module", status_code=404)
     if module.deleted_at is not None:
         return module
 
-    # Ensure handler still known so ops can't retire unknown registry gaps silently
-    if slug in registered_slugs():
-        get_handler(slug)
-
     module.deleted_at = datetime.now(UTC)
     module.is_active = False
+    await session.flush()
     await session.execute(
         text("SELECT expire_open_requests_for_module(:module_id)"),
         {"module_id": module.id},

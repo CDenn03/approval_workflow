@@ -101,6 +101,15 @@ derived from their snapshotted step names. Delete and restore require
 and an administrator who only needs cross-module reads can use
 `request.view.all`. Both also need `request.view` for read endpoints.
 
+## Code organization
+
+- `app.workflow` owns drafts, requests, review decisions, submission, and workflow cleanup.
+- `app.identity` owns users, roles, credentials, and sessions. Other features receive an authenticated actor and apply their own rules.
+- `app.modules` owns module policy and review-step configuration. `app.cars` implements the approval handler registered in `app.main`.
+- `app.jobs` runs maintenance operations owned by the features. Database configuration and HTTP error handling are shared under `app.core`.
+
+Submission and approval each commit once at their workflow entry point. A handler uses the caller's database session, so record writes, request transitions, and history stay in the same transaction. Alembic remains responsible for the shared schema.
+
 ## Submit paths
 
 | Path | Endpoint |

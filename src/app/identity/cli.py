@@ -7,12 +7,12 @@ from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from app.core.database import SessionLocal
-from app.errors import DomainError
-from app.identity import admin, service
-from app.identity.models import AccessRight, Role
+from app.core.errors import DomainError
+from app.identity import admin
+from app.identity.credentials import issue_credential_token
+from app.identity.models import AccessRight, Role, User
+from app.identity.permissions import Permission
 from app.identity.schemas import ProvisionUser
-from app.models.user import User
-from app.permissions import Permission
 
 
 async def bootstrap(args: argparse.Namespace) -> str:
@@ -59,7 +59,7 @@ async def bootstrap(args: argparse.Namespace) -> str:
             and pending.deleted_at is None
             and not pending.password_hash
         ):
-            token = await service.issue_credential_token(session, pending)
+            token = await issue_credential_token(session, pending)
             await session.commit()
             return token
         _, token = await admin.provision(session, body, actor_id=None)

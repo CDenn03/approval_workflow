@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 from app.core.config import get_settings
-from app.errors import DomainError
+from app.core.errors import DomainError
 
 ACCESS_TYPE = "at+jwt"
 _KEY_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")

@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Actor, get_actor
 from app.core.database import get_db
-from app.errors import DomainError, raise_http
+from app.core.errors import DomainError, raise_http
+from app.identity.actor import Actor
+from app.identity.dependencies import get_actor
+from app.identity.permissions import Permission
 from app.jobs import service
+from app.workflow.drafts.cleanup import cleanup_stale_drafts as clean_drafts
+from app.workflow.requests.expiry import expire_stale_requests
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -14,8 +18,9 @@ async def expire_requests(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    actor.require(Permission.JOBS_RUN)
     try:
-        return await service.expire_stale_requests(session, actor)
+        return await expire_stale_requests(session)
     except DomainError as error:
         raise_http(error)
 
@@ -25,8 +30,9 @@ async def cleanup_drafts(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    actor.require(Permission.JOBS_RUN)
     try:
-        return await service.cleanup_stale_drafts(session, actor)
+        return await clean_drafts(session)
     except DomainError as error:
         raise_http(error)
 
@@ -36,8 +42,9 @@ async def ensure_history_partitions(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    actor.require(Permission.JOBS_RUN)
     try:
-        return await service.ensure_history_partitions(session, actor)
+        return await service.ensure_history_partitions(session)
     except DomainError as error:
         raise_http(error)
 
@@ -52,9 +59,10 @@ async def prune_history(
     session: AsyncSession = Depends(get_db),
 ) -> dict:
     del execute  # API never executes; runner + maintenance role does.
+    actor.require(Permission.JOBS_RUN)
     try:
         return await service.prune_history_partitions(
-            session, actor, execute=False, allow_execute=False
+            session, execute=False, allow_execute=False
         )
     except DomainError as error:
         raise_http(error)
@@ -65,7 +73,8 @@ async def maintenance(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    actor.require(Permission.JOBS_RUN)
     try:
-        return await service.run_maintenance(session, actor)
+        return await service.run_maintenance(session)
     except DomainError as error:
         raise_http(error)

@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import Actor, get_actor
 from app.core.database import get_db
-from app.errors import DomainError, raise_http
+from app.core.errors import DomainError, raise_http
+from app.identity.actor import Actor
+from app.identity.dependencies import get_actor
 from app.modules import service
 from app.modules.schemas import (
     ModuleResponse,

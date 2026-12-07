@@ -17,7 +17,7 @@ import sys
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
-from app.identity.service import cleanup_auth_state
+from app.identity.maintenance import cleanup_auth_state
 from app.jobs import service
 
 
@@ -28,7 +28,6 @@ def _session_factory(url: str) -> async_sessionmaker[AsyncSession]:
 
 async def _run(command: str, *, execute_prune: bool) -> dict:
     settings = get_settings()
-    actor = service.SYSTEM_JOBS_ACTOR
 
     if command == "prune":
         url = settings.maintenance_database_url or settings.database_url
@@ -36,7 +35,6 @@ async def _run(command: str, *, execute_prune: bool) -> dict:
         async with factory() as session:
             return await service.prune_history_partitions(
                 session,
-                actor,
                 execute=execute_prune,
                 allow_execute=execute_prune,
             )
@@ -44,13 +42,13 @@ async def _run(command: str, *, execute_prune: bool) -> dict:
     factory = _session_factory(settings.database_url)
     async with factory() as session:
         if command == "expire":
-            result = await service.expire_stale_requests(session, actor)
+            result = await service.expire_stale_requests(session)
             result["auth_cleanup"] = await cleanup_auth_state(session)
             return result
         if command == "cleanup-drafts":
-            return await service.cleanup_stale_drafts(session, actor)
+            return await service.cleanup_stale_drafts(session)
         if command == "ensure-partitions":
-            return await service.ensure_history_partitions(session, actor)
+            return await service.ensure_history_partitions(session)
         raise ValueError(f"Unknown command: {command}")
 
 
