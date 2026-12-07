@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor
@@ -26,25 +26,25 @@ async def expire_stale_requests(session: AsyncSession, actor: Actor) -> dict:
     settings = get_settings()
     default_days = settings.default_pending_expiry_days
 
-    result = await session.execute(
-        text("SELECT request_id FROM expirable_requests(:days)"),
-        {"days": default_days},
-    )
-    ids = [row[0] for row in result]
     limit = settings.expiry_batch_limit
+    candidates = text("SELECT request_id FROM expirable_requests(:days) LIMIT :limit")
+    ids = list(await session.scalars(candidates, {"days": default_days, "limit": limit}))
     expired: list[int] = []
 
-    for request_id in ids[:limit]:
+    for request_id in ids:
         request = await session.scalar(
             select(ApprovalRequest)
             .where(ApprovalRequest.id == request_id)
-            .with_for_update()
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
         )
         if request is None:
             continue
-        if request.status not in {"pending", "rejected"}:
-            continue
-        if request.status == "rejected" and request.rejection_count >= request.rejection_limit:
+        still_stale = await session.scalar(
+            text("SELECT EXISTS (SELECT 1 FROM expirable_requests(:days) WHERE request_id = :id)"),
+            {"days": default_days, "id": request_id},
+        )
+        if not still_stale:
             continue
         from_status = request.status
         request.status = "expired"
@@ -77,18 +77,11 @@ async def cleanup_stale_drafts(session: AsyncSession, actor: Actor) -> dict:
     if days is None:
         return {"deleted": [], "retention_days": None, "disabled": True}
 
-    result = await session.execute(
-        text("SELECT draft_id FROM stale_drafts(:days)"),
-        {"days": days},
-    )
-    ids = [row[0] for row in result]
-    deleted: list[int] = []
-    for draft_id in ids:
-        draft = await session.get(ApprovalDraft, draft_id)
-        if draft is None:
-            continue
-        await session.delete(draft)
-        deleted.append(draft_id)
+    deleted = list(await session.scalars(
+        delete(ApprovalDraft)
+        .where(ApprovalDraft.updated_on < func.now() - func.make_interval(0, 0, 0, days))
+        .returning(ApprovalDraft.id)
+    ))
     await session.commit()
     return {
         "deleted": deleted,

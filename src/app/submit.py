@@ -129,11 +129,19 @@ async def create_submitted_request(
         unique_key=unique_key,
     )
 
-    step_plan = await session.scalar(select(func.resolve_step_plan(module.id)))
-    if step_plan is None:
-        step_plan = []
+    snapshot = (await session.execute(
+        select(Module, func.resolve_step_plan(Module.id))
+        .where(Module.id == module.id)
+        .execution_options(populate_existing=True)
+    )).one_or_none()
+    if snapshot is None:
+        raise DomainError("Unknown module", status_code=404)
+    module, step_plan = snapshot
+    require_active_module(module)
 
     if module.requires_approval:
+        if not step_plan:
+            raise DomainError("Approval is enabled without a review plan", status_code=409)
         request = ApprovalRequest(
             module_id=module.id,
             record_id=record_id,

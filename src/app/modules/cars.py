@@ -43,7 +43,7 @@ def validate_car_payload(payload: dict[str, Any]) -> None:
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
     car_status = payload.get("status", "active")
-    if car_status not in _VALID_STATUSES:
+    if not isinstance(car_status, str) or car_status not in _VALID_STATUSES:
         raise DomainError(
             "Invalid payload: status must be active or inactive",
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

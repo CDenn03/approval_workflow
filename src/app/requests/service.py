@@ -734,9 +734,9 @@ async def edit_request(
         if request.request_type in {"delete", "restore"} and payload is not None:
             raise DomainError("A delete or restore carries no edits")
 
-        assert_payload_size(payload)
         handler = get_handler(await module_slug_for(session, request.module_id))
         new_data = {**request.new_data, **(payload or {})}
+        assert_payload_size(new_data)
         if request.request_type in {"create", "update"}:
             handler.validate_payload(new_data, request.request_type)
             unique_key = await handler.unique_key(session, new_data)
