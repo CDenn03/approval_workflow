@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import status
 from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -10,20 +11,33 @@ from app.errors import DomainError
 from app.models import (
     ApprovalDraft,
     ApprovalDraftCollaborator,
-    Module,
+    ApprovalRequest,
     User,
 )
 from app.modules.cars import reject_reserved_keys
 from app.modules.registry import get_handler
+from app.payload import assert_payload_size
 from app.permissions import Permission
+from app.submit import (
+    create_submitted_request,
+    map_unique_violation,
+    module_by_slug,
+    module_slug_for,
+    require_active_module,
+)
 
-
-def _require_active_module(module: Module | None) -> Module:
-    if module is None or module.deleted_at is not None:
-        raise DomainError("Unknown module", status_code=status.HTTP_404_NOT_FOUND)
-    if not module.is_active:
-        raise DomainError("This module is not accepting requests")
-    return module
+# Re-exports used by other modules / routers
+__all__ = [
+    "add_collaborator",
+    "discard_draft",
+    "edit_draft",
+    "get_draft",
+    "list_drafts",
+    "module_slug_for",
+    "open_draft",
+    "remove_collaborator",
+    "submit_draft",
+]
 
 
 async def _load_draft(session: AsyncSession, draft_id: int) -> ApprovalDraft:
@@ -69,9 +83,8 @@ async def open_draft(
     request_reason: str | None,
 ) -> ApprovalDraft:
     actor.require(Permission.DRAFT_MANAGE)
-    module = _require_active_module(
-        await session.scalar(select(Module).where(Module.slug == module_slug))
-    )
+    assert_payload_size(payload)
+    module = await module_by_slug(session, module_slug)
     handler = get_handler(module.slug)
     old_data, base_version, new_data = await handler.open_payload(
         session,
@@ -79,6 +92,7 @@ async def open_draft(
         record_id=record_id,
         payload=payload,
     )
+    assert_payload_size(new_data)
     draft = ApprovalDraft(
         module_id=module.id,
         owner_id=actor.id,
@@ -139,6 +153,7 @@ async def edit_draft(
         if draft.request_type in {"delete", "restore"}:
             raise DomainError("Delete and restore drafts cannot change payload")
         reject_reserved_keys(new_data)
+        assert_payload_size(new_data)
         draft.new_data = new_data
 
     if request_reason is not None:
@@ -202,8 +217,51 @@ async def remove_collaborator(
     await session.commit()
 
 
-async def module_slug_for(session: AsyncSession, module_id: int) -> str:
-    slug = await session.scalar(select(Module.slug).where(Module.id == module_id))
-    if slug is None:
-        raise DomainError("Unknown module", status_code=status.HTTP_404_NOT_FOUND)
-    return slug
+async def submit_draft(
+    session: AsyncSession, actor: Actor, draft_id: int
+) -> ApprovalRequest:
+    actor.require(Permission.REQUEST_SUBMIT)
+    try:
+        draft = await session.scalar(
+            select(ApprovalDraft)
+            .where(ApprovalDraft.id == draft_id)
+            .options(selectinload(ApprovalDraft.collaborators))
+            .with_for_update()
+        )
+        if draft is None:
+            raise DomainError("Draft not found", status_code=status.HTTP_404_NOT_FOUND)
+        _require_owner(draft, actor)
+
+        from app.models import Module
+
+        module = require_active_module(
+            await session.scalar(select(Module).where(Module.id == draft.module_id))
+        )
+        request = await create_submitted_request(
+            session,
+            actor,
+            module=module,
+            request_type=draft.request_type,
+            record_id=draft.record_id,
+            old_data=draft.old_data,
+            new_data=draft.new_data,
+            base_record_version=draft.base_record_version,
+            payload_schema_version=draft.payload_schema_version,
+            request_reason=draft.request_reason,
+        )
+        await session.delete(draft)
+        await session.commit()
+    except DomainError:
+        await session.rollback()
+        raise
+    except IntegrityError as error:
+        await session.rollback()
+        mapped = map_unique_violation(error)
+        if mapped is not None:
+            raise mapped from error
+        raise
+
+    loaded = await session.get(ApprovalRequest, request.id)
+    if loaded is None:
+        raise DomainError("Request not found after submit", status_code=500)
+    return loaded

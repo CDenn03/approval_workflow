@@ -38,12 +38,22 @@ uv run fastapi dev src/app/main.py
 Stub auth headers:
 
 - `X-User-Id`: existing `users.id`
-- `X-Permissions`: comma-separated, e.g. `draft.manage`
+- `X-Permissions`: comma-separated, e.g. `draft.manage,request.submit`
+- Per-step decide tokens: `request.decide.<module>.<step_name>` (or wildcard `request.decide`)
 
-## Current slice
+## Submit paths
 
-Schema + cars module seed + draft CRUD, including S1 draft sharing
-(owner invites collaborators; only the owner discards).
+| Path | Endpoint |
+|------|----------|
+| Save WIP then submit | `POST /drafts` → `POST /drafts/{id}/submit` |
+| Direct submit (no draft) | `POST /requests` |
+
+## Main surfaces
+
+**Drafts:** open / list / get / edit / discard / collaborators / submit  
+**Requests:** direct submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
+**Modules:** list / get / patch policy / replace steps / retire (expires open requests)  
+**Jobs:** `POST /jobs/expire-requests`, `POST /jobs/cleanup-drafts`, `POST /jobs/maintenance`
 
 Decisions locked for this project: monolith; no self-approve when
 `requires_approval` is true; controller permission checks; FastAPI +

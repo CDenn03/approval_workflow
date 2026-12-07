@@ -33,5 +33,6 @@ class ModuleApprovalStep(Base):
     )
     step_number: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     module: Mapped[Module] = relationship(back_populates="approval_steps")
