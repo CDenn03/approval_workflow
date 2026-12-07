@@ -1,0 +1,9 @@
+# Designed cadence (UTC). Overridden at container start from env if needed.
+# expiry: hourly
+0 * * * * cd /app && .venv/bin/python -m app.jobs.runner expire
+# draft cleanup: daily
+15 0 * * * cd /app && .venv/bin/python -m app.jobs.runner cleanup-drafts
+# ensure history partitions: monthly
+0 2 1 * * cd /app && .venv/bin/python -m app.jobs.runner ensure-partitions
+# prune history: monthly, maintenance role, logged outside the DB
+0 3 1 * * cd /app && .venv/bin/python -m app.jobs.runner prune --execute

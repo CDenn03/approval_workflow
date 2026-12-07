@@ -53,9 +53,10 @@ Stub auth headers:
 **Drafts:** open / list / get / edit / discard / collaborators / submit  
 **Requests:** direct submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
 **Modules:** list / get / patch policy / replace steps / retire (expires open requests)  
-**Jobs:** `POST /jobs/expire-requests`, `POST /jobs/cleanup-drafts`, `POST /jobs/ensure-history-partitions`, `POST /jobs/prune-history?execute=false` (dry-run default; `execute=true` drops old partitions), `POST /jobs/maintenance` (includes ensure + prune preview)
+**Jobs (API):** expire, draft cleanup, ensure partitions, prune **dry-run only**, maintenance preview  
+**Jobs (scheduler):** Compose `scheduler` service runs supercronic on the designed cadence (`python -m app.jobs.runner …`). Destructive prune uses `MAINTENANCE_DATABASE_URL` (`approval_maint`) and appends to `PRUNE_LOG_PATH` outside the database.
 
-History is monthly-partitioned (`schema/optional-history-partitioning.sql`, Alembic `0002`). Retention defaults to 84 months; prune is DDL and bypasses the append-only trigger by design.
+History is monthly-partitioned (`schema/optional-history-partitioning.sql`, Alembic `0002`). Roles: `approval_app` / `approval_maint` (Alembic `0003`).
 
 Decisions locked for this project: monolith; no self-approve when
 `requires_approval` is true; controller permission checks; FastAPI +

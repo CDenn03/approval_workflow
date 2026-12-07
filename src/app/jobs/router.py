@@ -46,14 +46,15 @@ async def ensure_history_partitions(
 async def prune_history(
     execute: bool = Query(
         False,
-        description="If true, drop eligible partitions. Default is dry-run.",
+        description="Ignored for safety: API is dry-run only. Use the runner.",
     ),
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
+    del execute  # API never executes; runner + maintenance role does.
     try:
         return await service.prune_history_partitions(
-            session, actor, execute=execute
+            session, actor, execute=False, allow_execute=False
         )
     except DomainError as error:
         raise_http(error)

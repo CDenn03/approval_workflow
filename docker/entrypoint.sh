@@ -1,7 +1,6 @@
 #!/bin/sh
 set -e
 
-# Use the venv from image build (uv sync --no-dev). Do not `uv run` here:
-# that may try to sync the default "dev" group and hit the network.
-.venv/bin/alembic upgrade head
+# Migrations run in the compose `migrate` service (as postgres) so role
+# grants from 0003 apply. The API process uses the least-privilege app role.
 exec .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000

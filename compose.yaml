@@ -20,11 +20,44 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/approval
+      DATABASE_URL: postgresql+psycopg://approval_app:approval_app@db:5432/approval
       DEBUG: "false"
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  # One-shot migrate as postgres so roles/grants from 0003 apply, then
+  # the API and scheduler use the least-privilege roles.
+  migrate:
+    build: .
+    entrypoint: [".venv/bin/alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@db:5432/approval
+    depends_on:
+      db:
+        condition: service_healthy
+
+  scheduler:
+    build: .
+    entrypoint: ["./docker/scheduler-entrypoint.sh"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://approval_app:approval_app@db:5432/approval
+      MAINTENANCE_DATABASE_URL: postgresql+psycopg://approval_maint:approval_maint@db:5432/approval
+      PRUNE_LOG_PATH: /var/log/approval/prune.jsonl
+      EXPIRY_SWEEP_CRON: "0 * * * *"
+      DRAFT_CLEANUP_CRON: "15 0 * * *"
+      HISTORY_PARTITION_CRON: "0 2 1 * *"
+      HISTORY_PRUNE_CRON: "0 3 1 * *"
+    volumes:
+      - prune_logs:/var/log/approval
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:
+  prune_logs:

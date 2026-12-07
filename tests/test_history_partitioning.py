@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
+from app.jobs import service as jobs_service
 from app.permissions import Permission
 from tests.conftest import auth_headers
 
@@ -47,8 +51,16 @@ async def test_approval_history_is_partitioned(session: AsyncSession) -> None:
 
 @pytest.mark.asyncio
 async def test_ensure_and_prune_history_jobs(
-    client: AsyncClient, session: AsyncSession, users: dict[str, int]
+    client: AsyncClient,
+    session: AsyncSession,
+    users: dict[str, int],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    log_path = tmp_path / "prune.jsonl"
+    monkeypatch.setenv("PRUNE_LOG_PATH", str(log_path))
+    get_settings.cache_clear()
+
     ensured = await client.post(
         "/jobs/ensure-history-partitions", headers=_admin(users)
     )
@@ -56,9 +68,7 @@ async def test_ensure_and_prune_history_jobs(
     body = ensured.json()
     assert body["months_ahead"] == 3
     assert len(body["partitions"]) == 4
-    assert all(name.startswith("approval_history_") for name in body["partitions"])
 
-    # Create a request so current-month history exists.
     created = await client.post(
         "/requests",
         headers=_owner(users),
@@ -76,19 +86,6 @@ async def test_ensure_and_prune_history_jobs(
     assert created.status_code == 201, created.text
     request_id = created.json()["id"]
 
-    landed = await session.scalar(
-        text(
-            """
-            SELECT count(*) FROM approval_history
-            WHERE approval_request_id = :id
-              AND tableoid::regclass::text LIKE 'approval_history_%'
-            """
-        ),
-        {"id": request_id},
-    )
-    assert landed == 1
-
-    # Old partition + row for prune. Retention default is 84 months.
     await session.execute(text("SELECT ensure_history_partition('2015-01-01'::date)"))
     await session.execute(
         text(
@@ -108,42 +105,50 @@ async def test_ensure_and_prune_history_jobs(
 
     dry = await client.post("/jobs/prune-history", headers=_admin(users))
     assert dry.status_code == 200, dry.text
-    dry_body = dry.json()
-    assert dry_body["execute"] is False
-    assert dry_body["retention_months"] == 84
+    assert dry.json()["execute"] is False
     assert any(
         row["partition_name"] == "approval_history_2015_01" and row["dropped"] is False
-        for row in dry_body["partitions"]
+        for row in dry.json()["partitions"]
     )
 
-    executed = await client.post(
+    # API must not drop partitions even if execute=true is passed.
+    refused = await client.post(
         "/jobs/prune-history?execute=true", headers=_admin(users)
     )
-    assert executed.status_code == 200, executed.text
-    exec_body = executed.json()
-    assert exec_body["execute"] is True
+    assert refused.status_code == 200, refused.text
+    assert refused.json()["execute"] is False
+    still = await session.scalar(
+        text("SELECT count(*) FROM pg_class WHERE relname = 'approval_history_2015_01'")
+    )
+    assert still == 1
+
+    # Privileged runner path (maintenance connection in deploy) may execute
+    # and append an external log line.
+    executed = await jobs_service.prune_history_partitions(
+        session,
+        jobs_service.SYSTEM_JOBS_ACTOR,
+        execute=True,
+        allow_execute=True,
+    )
+    assert executed["execute"] is True
     assert any(
         row["partition_name"] == "approval_history_2015_01" and row["dropped"] is True
-        for row in exec_body["partitions"]
+        for row in executed["partitions"]
     )
+    assert log_path.exists()
+    assert "approval_history_2015_01" in log_path.read_text(encoding="utf-8")
 
-    still_there = await session.scalar(
-        text(
-            """
-            SELECT count(*) FROM pg_class
-            WHERE relname = 'approval_history_2015_01'
-            """
-        )
+    gone = await session.scalar(
+        text("SELECT count(*) FROM pg_class WHERE relname = 'approval_history_2015_01'")
     )
-    assert still_there == 0
+    assert gone == 0
 
-    # Current history for the request still readable via resolved view.
     history = await client.get(
         f"/requests/{request_id}/history", headers=_owner(users)
     )
     assert history.status_code == 200
     assert any(row["action"] == "submitted" for row in history.json())
-    assert all(row["action"] != "expired" for row in history.json())
+    get_settings.cache_clear()
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/approval"
+    # Separate connection for partition drops (maintenance role).
+    maintenance_database_url: str | None = None
     debug: bool = False
     draft_retention_days: int | None = 30
     default_pending_expiry_days: int | None = 30
@@ -20,6 +22,13 @@ class Settings(BaseSettings):
     history_retention_months: int = Field(default=84, ge=1)
     history_partition_months_ahead: int = Field(default=3, ge=0)
     cars_payload_schema_version: int = Field(default=1, ge=1)
+    # Append-only JSON lines of prune runs, outside the database.
+    prune_log_path: str = "/var/log/approval/prune.jsonl"
+    # Scheduler cadence (crontab expressions for supercronic).
+    expiry_sweep_cron: str = "0 * * * *"
+    draft_cleanup_cron: str = "15 0 * * *"
+    history_partition_cron: str = "0 2 1 * *"
+    history_prune_cron: str = "0 3 1 * *"
 
 
 @lru_cache

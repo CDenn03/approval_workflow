@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor
 from app.core.config import get_settings
+from app.errors import DomainError
 from app.models import ApprovalDraft, ApprovalHistory, ApprovalRequest
 from app.permissions import Permission
+
+SYSTEM_JOBS_ACTOR = Actor(
+    id=0,
+    name="system",
+    permissions=frozenset({Permission.JOBS_RUN}),
+    step_permissions=frozenset(),
+)
 
 
 async def expire_stale_requests(session: AsyncSession, actor: Actor) -> dict:
@@ -101,15 +113,41 @@ async def ensure_history_partitions(session: AsyncSession, actor: Actor) -> dict
     }
 
 
-async def prune_history_partitions(
-    session: AsyncSession, actor: Actor, *, execute: bool = False
-) -> dict:
-    """Drop (or preview) history partitions older than retention.
+def _append_prune_log(payload: dict) -> str | None:
+    settings = get_settings()
+    path = Path(settings.prune_log_path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, default=str) + "\n")
+        return str(path)
+    except OSError:
+        # Still return the payload to the caller; logging is best-effort
+        # when the path is not writable (e.g. local pytest).
+        return None
 
-    Dry-run by default. execute=True is DDL and bypasses the append-only
-    trigger by design — ops-only.
+
+async def prune_history_partitions(
+    session: AsyncSession,
+    actor: Actor,
+    *,
+    execute: bool = False,
+    allow_execute: bool = False,
+) -> dict:
+    """Preview or drop history partitions older than retention.
+
+    Destructive execute is refused over the ordinary API. The scheduled
+    runner calls with allow_execute=True on the maintenance DB role and
+    appends the result to prune_log_path (outside this database).
     """
     actor.require(Permission.JOBS_RUN)
+    if execute and not allow_execute:
+        raise DomainError(
+            "Destructive prune is not available on the API connection; "
+            "run `python -m app.jobs.runner prune --execute` with "
+            "MAINTENANCE_DATABASE_URL (approval_maint role)."
+        )
+
     settings = get_settings()
     retention = settings.history_retention_months
     result = await session.execute(
@@ -128,11 +166,15 @@ async def prune_history_partitions(
         for row in result
     ]
     await session.commit()
-    return {
+    payload = {
+        "ran_at": datetime.now(UTC).isoformat(),
         "retention_months": retention,
         "execute": execute,
         "partitions": rows,
     }
+    if execute:
+        payload["log_path"] = _append_prune_log(payload)
+    return payload
 
 
 async def run_maintenance(session: AsyncSession, actor: Actor) -> dict:
@@ -140,8 +182,9 @@ async def run_maintenance(session: AsyncSession, actor: Actor) -> dict:
     expiry = await expire_stale_requests(session, actor)
     drafts = await cleanup_stale_drafts(session, actor)
     partitions = await ensure_history_partitions(session, actor)
-    # Prune stays dry-run inside maintenance; call prune with execute=true separately.
-    prune_preview = await prune_history_partitions(session, actor, execute=False)
+    prune_preview = await prune_history_partitions(
+        session, actor, execute=False, allow_execute=False
+    )
     return {
         "expiry": expiry,
         "drafts": drafts,
