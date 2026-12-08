@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.identity.actor import Actor
 from app.identity.dependencies import get_actor
+from app.workflow import submission
 from app.workflow.requests import (
     comments,
     decisions,
@@ -17,24 +18,23 @@ from app.workflow.requests.schemas import (
     CommentItem,
     DecideRequest,
     DecisionItem,
-    DirectSubmitRequest,
     EditRequestBody,
     HistoryItem,
     QueueItem,
     RequestResponse,
+    SubmitApprovalRequest,
 )
-from app.workflow.submission import submit_direct as submit_request
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
 
 @router.post("", response_model=RequestResponse, status_code=status.HTTP_201_CREATED)
-async def submit_direct(
-    body: DirectSubmitRequest,
+async def submit_approval_request(
+    body: SubmitApprovalRequest,
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> RequestResponse:
-    request = await submit_request(
+    request = await submission.submit_approval_request(
         session,
         actor,
         module_slug=body.module_slug,

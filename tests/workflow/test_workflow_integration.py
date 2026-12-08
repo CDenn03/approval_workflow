@@ -69,7 +69,7 @@ async def _cars_module(session: AsyncSession) -> Module:
 
 
 @pytest.mark.asyncio
-async def test_direct_submit_create_pending(
+async def test_submit_approval_request_creates_pending_request(
     client: AsyncClient, users: dict[str, int]
 ) -> None:
     response = await client.post(

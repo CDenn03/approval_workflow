@@ -51,7 +51,7 @@ class RequestResponse(BaseModel):
     reviewed_on: datetime | None
 
 
-class DirectSubmitRequest(BaseModel):
+class SubmitApprovalRequest(BaseModel):
     module_slug: str
     request_type: RequestType
     record_id: int | None = None

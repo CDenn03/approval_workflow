@@ -138,7 +138,7 @@ async def create_submitted_request(
     return request
 
 
-async def submit_direct(
+async def submit_approval_request(
     session: AsyncSession,
     actor: Actor,
     *,
@@ -148,7 +148,7 @@ async def submit_direct(
     payload: dict | None,
     request_reason: str | None,
 ) -> ApprovalRequest:
-    """Generic submit: opens payload and validates via the module handler."""
+    """Submit an approval request through the module handler."""
     actor.require(Permission.REQUEST_SUBMIT)
     require_request_type(actor, module_slug, request_type)
     assert_payload_size(payload)

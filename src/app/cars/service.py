@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cars.handler import CarsModuleHandler
 from app.identity.actor import Actor
 from app.workflow.requests.models import ApprovalRequest
-from app.workflow.submission import submit_direct
+from app.workflow.submission import submit_approval_request
 
 
 async def submit_cars_request(
@@ -19,7 +19,7 @@ async def submit_cars_request(
     payload: dict[str, Any] | None,
     request_reason: str | None,
 ) -> ApprovalRequest:
-    return await submit_direct(
+    return await submit_approval_request(
         session,
         actor,
         module_slug=CarsModuleHandler.slug,

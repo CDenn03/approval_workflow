@@ -121,7 +121,7 @@ Register each handler in `app.modules.registry` and seed its module row through 
 | Cars create (preferred) | `POST /cars/requests` |
 | Cars update / delete / restore | `POST /cars/requests/update`, `/delete`, `/restore` |
 | Save WIP then submit | `POST /drafts` → `POST /drafts/{id}/submit` |
-| Generic direct submit | `POST /requests` |
+| Submit approval request | `POST /requests` |
 
 ## Main surfaces
 
