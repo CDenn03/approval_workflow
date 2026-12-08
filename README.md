@@ -105,12 +105,14 @@ and an administrator who only needs cross-module reads can use
 
 - `app.workflow` owns drafts, requests, review decisions, submission, and workflow cleanup.
 - `app.identity` owns users, roles, credentials, and sessions. Other features receive an authenticated actor and apply their own rules.
-- `app.modules` owns module policy and review-step configuration. `app.cars` owns cars request validation and the approval handler registered in `app.main`.
+- `app.modules` owns module policy, review steps, and handler registration. `app.cars` owns car request validation and record writes.
 - `app.jobs` runs maintenance operations owned by the features. Database configuration and HTTP error handling are shared under `app.core`.
 
 Submission and approval each commit once at their workflow entry point. A handler uses the caller's database session, so record writes, request transitions, and history stay in the same transaction. Alembic remains responsible for the shared schema.
 
-Module payloads are validated by the module first. Cars create/update/delete/restore request endpoints validate, then call the internal trusted submit path so the workflow can treat the payload as already checked. Draft submit and generic `POST /requests` still validate through the handler.
+Cars endpoints and generic `POST /requests` share the submission service. That service and draft submission validate payloads through the registered module handler before writing a request.
+
+Register each handler in `app.modules.registry` and seed its module row through Alembic. Apply the migration before starting the API. Startup verifies that all registered handlers have a database row and all non-retired database modules have a handler. To retire a module, set `deleted_at` and `is_active = false` and call `expire_open_requests_for_module(module_id)` in the same migration transaction. The module admin API edits approval policy and review steps.
 
 ## Submit paths
 
@@ -126,7 +128,7 @@ Module payloads are validated by the module first. Cars create/update/delete/res
 **Cars:** module-validated create/update/delete/restore requests  
 **Drafts:** open / list / get / edit / discard / collaborators / submit  
 **Requests:** generic submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
-**Modules:** list / get / patch policy / replace steps / retire (expires open requests)  
+**Modules:** list / get / patch approval policy / replace approval steps\
 **Jobs (API):** expire, draft cleanup, ensure partitions, prune **dry-run only**, maintenance preview  
 **Jobs (scheduler):** Compose `scheduler` service runs supercronic on the designed cadence (`python -m app.jobs.runner …`). Destructive prune uses `MAINTENANCE_DATABASE_URL` (`approval_maint`) and appends to `PRUNE_LOG_PATH` outside the database.
 

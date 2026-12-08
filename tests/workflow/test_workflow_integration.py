@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cars.models import Car
 from app.identity.permissions import Permission
 from app.modules.models import Module
+from app.modules.registry import validate_module_registry
 from app.workflow.drafts.models import ApprovalDraft
 from app.workflow.requests.models import ApprovalRequest
 from tests.conftest import auth_headers
@@ -147,18 +148,40 @@ async def test_step_scoped_decide_permission(
 
 
 @pytest.mark.asyncio
-async def test_module_configure_and_retire_expires_open(
+async def test_module_admin_can_only_configure_approval_policy(
     client: AsyncClient, session: AsyncSession, users: dict[str, int]
 ) -> None:
+    await session.execute(text("SET ROLE approval_app"))
     submitted = await client.post(
         "/requests", headers=_owner(users), json=_create_body("KDY 303D")
     )
+    assert submitted.status_code == 201, submitted.text
     request_id = submitted.json()["id"]
+
+    rejected = await client.patch(
+        "/modules/cars",
+        headers=_admin(users),
+        json={
+            "max_rejections": 1,
+            "slug": "fleet",
+            "display_name": "Fleet cars",
+            "is_active": False,
+            "deleted_at": datetime.now(UTC).isoformat(),
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert {error["loc"][-1] for error in rejected.json()["detail"]} == {
+        "slug", "display_name", "is_active", "deleted_at",
+    }
+
+    module = await client.get("/modules/cars", headers=_admin(users))
+    assert module.status_code == 200, module.text
+    assert module.json()["max_rejections"] == 3
 
     updated = await client.patch(
         "/modules/cars",
         headers=_admin(users),
-        json={"max_rejections": 1, "display_name": "Fleet cars"},
+        json={"max_rejections": 1},
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["max_rejections"] == 1
@@ -177,18 +200,28 @@ async def test_module_configure_and_retire_expires_open(
     assert len(steps.json()) == 2
 
     retired = await client.post("/modules/cars/retire", headers=_admin(users))
-    assert retired.status_code == 200, retired.text
-    assert retired.json()["deleted_at"] is not None
+    assert retired.status_code == 404, retired.text
 
     request = await session.get(ApprovalRequest, request_id)
     assert request is not None
-    assert request.status == "expired"
+    assert request.status == "pending"
+
+    allowed = await session.execute(text("""
+        SELECT has_column_privilege('public.modules', 'requires_approval', 'UPDATE'),
+               has_column_privilege('public.modules', 'slug', 'UPDATE'),
+               has_column_privilege('public.modules', 'display_name', 'UPDATE'),
+               has_column_privilege('public.modules', 'is_active', 'UPDATE'),
+               has_column_privilege('public.modules', 'deleted_at', 'UPDATE'),
+               has_table_privilege('public.modules', 'INSERT'),
+               has_table_privilege('public.modules', 'DELETE'),
+               has_function_privilege(
+                   'public.expire_open_requests_for_module(bigint)', 'EXECUTE'
+               )
+    """))
+    assert tuple(allowed.one()) == (True, False, False, False, False, False, False, False)
 
     module = await _cars_module(session)
-    module.deleted_at = None
-    module.is_active = True
     module.max_rejections = 3
-    module.display_name = "Cars"
     await session.execute(
         text("DELETE FROM module_approval_steps WHERE module_id = :id"),
         {"id": module.id},
@@ -201,6 +234,32 @@ async def test_module_configure_and_retire_expires_open(
         {"id": module.id},
     )
     await session.commit()
+
+
+async def test_module_registry_checks_unretired_rows_and_registered_handlers(
+    session: AsyncSession,
+) -> None:
+    await validate_module_registry(session)
+
+    retired = Module(
+        slug="retired_module",
+        display_name="Retired",
+        is_active=False,
+        deleted_at=datetime.now(UTC),
+    )
+    session.add(retired)
+    await session.flush()
+    await validate_module_registry(session)
+
+    cars = await _cars_module(session)
+    cars.slug = "unregistered_module"
+    cars.is_active = False
+    await session.flush()
+    with pytest.raises(RuntimeError, match=(
+        "missing database rows for cars; missing handlers for unregistered_module"
+    )):
+        await validate_module_registry(session)
+    await session.rollback()
 
 
 @pytest.mark.asyncio

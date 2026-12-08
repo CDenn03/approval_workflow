@@ -11,9 +11,9 @@ class ModuleStepBody(BaseModel):
 
 
 class ModuleUpdateRequest(BaseModel):
-    display_name: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
     requires_approval: bool | None = None
-    is_active: bool | None = None
     max_rejections: int | None = Field(default=None, ge=1)
     expire_pending: bool | None = None
     pending_expiry_days: int | None = Field(default=None, ge=1)

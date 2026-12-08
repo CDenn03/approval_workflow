@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import status
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import DomainError
@@ -29,34 +28,37 @@ async def get_module(session: AsyncSession, actor: Actor, slug: str) -> Module:
     return module
 
 
+async def _lock_editable_module(
+    session: AsyncSession, actor: Actor, slug: str
+) -> Module:
+    actor.require(Permission.MODULE_CONFIGURE)
+    module = await session.scalar(
+        select(Module)
+        .where(Module.slug == slug)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if module is None:
+        raise DomainError("Unknown module", status_code=status.HTTP_404_NOT_FOUND)
+    if module.deleted_at is not None:
+        raise DomainError("Module is retired")
+    return module
+
+
 async def update_module(
     session: AsyncSession,
     actor: Actor,
     slug: str,
     *,
-    display_name: str | None,
     requires_approval: bool | None,
-    is_active: bool | None,
     max_rejections: int | None,
     expire_pending: bool | None,
     pending_expiry_days: Any = _UNSET,
 ) -> Module:
-    actor.require(Permission.MODULE_CONFIGURE)
-    module = await get_module(session, actor, slug)
-    if module.deleted_at is not None:
-        raise DomainError("Module is retired")
+    module = await _lock_editable_module(session, actor, slug)
 
-    if display_name is not None:
-        if not display_name.strip():
-            raise DomainError(
-                "display_name must not be empty",
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            )
-        module.display_name = display_name.strip()
     if requires_approval is not None:
         module.requires_approval = requires_approval
-    if is_active is not None:
-        module.is_active = is_active
     if max_rejections is not None:
         if max_rejections < 1:
             raise DomainError(
@@ -99,12 +101,7 @@ async def replace_steps(
     slug: str,
     steps: list[dict],
 ) -> list[ModuleApprovalStep]:
-    actor.require(Permission.MODULE_CONFIGURE)
-    module = await session.scalar(select(Module).where(Module.slug == slug).with_for_update())
-    if module is None:
-        raise DomainError("Unknown module", status_code=404)
-    if module.deleted_at is not None:
-        raise DomainError("Module is retired")
+    module = await _lock_editable_module(session, actor, slug)
 
     existing = list(await session.scalars(
         select(ModuleApprovalStep).where(ModuleApprovalStep.module_id == module.id)
@@ -152,23 +149,3 @@ async def replace_steps(
     session.add_all(created)
     await session.commit()
     return await list_steps(session, actor, slug)
-
-
-async def retire_module(session: AsyncSession, actor: Actor, slug: str) -> Module:
-    actor.require(Permission.MODULE_CONFIGURE)
-    module = await session.scalar(select(Module).where(Module.slug == slug).with_for_update())
-    if module is None:
-        raise DomainError("Unknown module", status_code=404)
-    if module.deleted_at is not None:
-        return module
-
-    module.deleted_at = datetime.now(UTC)
-    module.is_active = False
-    await session.flush()
-    await session.execute(
-        text("SELECT expire_open_requests_for_module(:module_id)"),
-        {"module_id": module.id},
-    )
-    await session.commit()
-    await session.refresh(module)
-    return module

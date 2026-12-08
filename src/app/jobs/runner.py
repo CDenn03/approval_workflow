@@ -14,42 +14,42 @@ import asyncio
 import json
 import sys
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
 from app.identity.maintenance import cleanup_auth_state
 from app.jobs import service
-
-
-def _session_factory(url: str) -> async_sessionmaker[AsyncSession]:
-    engine = create_async_engine(url, pool_pre_ping=True)
-    return async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+from app.workflow.drafts.cleanup import cleanup_stale_drafts
+from app.workflow.requests.expiry import expire_stale_requests
 
 
 async def _run(command: str, *, execute_prune: bool) -> dict:
     settings = get_settings()
+    url = settings.database_url
+    if command == "prune" and execute_prune:
+        if not settings.maintenance_database_url:
+            raise ValueError("MAINTENANCE_DATABASE_URL is required for prune --execute")
+        url = settings.maintenance_database_url
 
-    if command == "prune":
-        url = settings.maintenance_database_url or settings.database_url
-        factory = _session_factory(url)
+    engine = create_async_engine(url, pool_pre_ping=True)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    try:
         async with factory() as session:
-            return await service.prune_history_partitions(
-                session,
-                execute=execute_prune,
-                allow_execute=execute_prune,
-            )
-
-    factory = _session_factory(settings.database_url)
-    async with factory() as session:
-        if command == "expire":
-            result = await service.expire_stale_requests(session)
-            result["auth_cleanup"] = await cleanup_auth_state(session)
-            return result
-        if command == "cleanup-drafts":
-            return await service.cleanup_stale_drafts(session)
-        if command == "ensure-partitions":
-            return await service.ensure_history_partitions(session)
-        raise ValueError(f"Unknown command: {command}")
+            if command == "expire":
+                result = await expire_stale_requests(session)
+                result["auth_cleanup"] = await cleanup_auth_state(session)
+                return result
+            if command == "cleanup-drafts":
+                return await cleanup_stale_drafts(session)
+            if command == "ensure-partitions":
+                return await service.ensure_history_partitions(session)
+            if command == "prune":
+                return await service.prune_history_partitions(
+                    session, execute=execute_prune, allow_execute=execute_prune
+                )
+            raise ValueError(f"Unknown command: {command}")
+    finally:
+        await engine.dispose()
 
 
 def main(argv: list[str] | None = None) -> int:

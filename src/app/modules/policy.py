@@ -39,7 +39,7 @@ async def module_info(session: AsyncSession, module_id: int) -> tuple[str, str]:
 async def submission_snapshot(
     session: AsyncSession, module_id: int
 ) -> tuple[Module, list]:
-    # Administrators lock this same row before changing steps or retiring a module.
+    # Step replacement and module retirement migrations lock this row first.
     module = require_active_module(
         await session.scalar(
             select(Module)

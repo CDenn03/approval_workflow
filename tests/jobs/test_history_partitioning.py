@@ -59,15 +59,8 @@ async def test_ensure_and_prune_history_jobs(
 ) -> None:
     log_path = tmp_path / "prune.jsonl"
     monkeypatch.setenv("PRUNE_LOG_PATH", str(log_path))
+    monkeypatch.setenv("HISTORY_PARTITION_MONTHS_AHEAD", "4")
     get_settings.cache_clear()
-
-    ensured = await client.post(
-        "/jobs/ensure-history-partitions", headers=_admin(users)
-    )
-    assert ensured.status_code == 200, ensured.text
-    body = ensured.json()
-    assert body["months_ahead"] == 3
-    assert len(body["partitions"]) == 4
 
     created = await client.post(
         "/requests",
@@ -103,6 +96,19 @@ async def test_ensure_and_prune_history_jobs(
     )
     await session.commit()
 
+    await session.execute(text("SET ROLE approval_app"))
+    ensured = await client.post(
+        "/jobs/ensure-history-partitions", headers=_admin(users)
+    )
+    assert ensured.status_code == 200, ensured.text
+    body = ensured.json()
+    assert body["months_ahead"] == 4
+    assert len(body["partitions"]) == 5
+    assert await session.scalar(text(
+        "SELECT has_function_privilege("
+        "'public.prune_history_partitions(integer, boolean)', 'EXECUTE')"
+    )) is False
+
     dry = await client.post("/jobs/prune-history", headers=_admin(users))
     assert dry.status_code == 200, dry.text
     assert dry.json()["execute"] is False
@@ -124,6 +130,7 @@ async def test_ensure_and_prune_history_jobs(
 
     # Privileged runner path (maintenance connection in deploy) may execute
     # and append an external log line.
+    await session.execute(text("SET ROLE approval_maint"))
     executed = await jobs_service.prune_history_partitions(
         session,
         execute=True,
@@ -142,6 +149,7 @@ async def test_ensure_and_prune_history_jobs(
     )
     assert gone == 0
 
+    await session.execute(text("RESET ROLE"))
     history = await client.get(
         f"/requests/{request_id}/history", headers=_owner(users)
     )

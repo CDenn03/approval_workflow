@@ -289,7 +289,7 @@ async def test_module_scoped_visibility_and_separate_delete_grant(
         for module, code in ((cars, "IDENTITYSCOPE1"), (other, "IDENTITYSCOPE2"))
     ]
     session.add_all(requests)
-    await session.commit()
+    await session.flush()
     cars_id, other_id = (item.id for item in requests)
 
     reviewer = auth_headers(

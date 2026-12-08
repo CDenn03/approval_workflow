@@ -63,13 +63,12 @@ async def prune_history_partitions(
 
     settings = get_settings()
     retention = settings.history_retention_months
-    result = await session.execute(
-        text(
-            "SELECT partition_name, upper_bound, dropped "
-            "FROM prune_history_partitions(:retention, :execute)"
-        ),
-        {"retention": retention, "execute": execute},
+    statement = (
+        text("SELECT * FROM prune_history_partitions(:retention, true)")
+        if execute
+        else text("SELECT * FROM preview_history_prune(:retention)")
     )
+    result = await session.execute(statement, {"retention": retention})
     rows = [
         {
             "partition_name": row.partition_name,
