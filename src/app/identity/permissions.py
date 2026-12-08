@@ -3,6 +3,7 @@ from hashlib import md5
 
 
 class Permission(StrEnum):
+    CARS_VIEW = "cars.view"
     DRAFT_MANAGE = "draft.manage"
     REQUEST_SUBMIT = "request.submit"
     REQUEST_VIEW = "request.view"

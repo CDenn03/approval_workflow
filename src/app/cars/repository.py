@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import insert, text, update
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +9,19 @@ from app.cars.models import Car
 from app.core.errors import DomainError
 from app.db.sql import violates_constraint
 from app.workflow.conflicts import LiveUniqueKeyConflict
+
+
+async def list_cars(session: AsyncSession) -> list[Car]:
+    cars = await session.scalars(
+        select(Car).where(Car.deleted_at.is_(None)).order_by(Car.id)
+    )
+    return list(cars)
+
+
+async def get_car(session: AsyncSession, car_id: int) -> Car | None:
+    return await session.scalar(
+        select(Car).where(Car.id == car_id, Car.deleted_at.is_(None))
+    )
 
 
 async def write_car(

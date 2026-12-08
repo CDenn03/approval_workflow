@@ -125,7 +125,7 @@ Register each handler in `app.modules.registry` and seed its module row through 
 
 ## Main surfaces
 
-**Cars:** module-validated create/update/delete/restore requests  
+**Cars:** `GET /cars` lists cars and `GET /cars/{car_id}` reads one. Both require `cars.view` and exclude soft-deleted records. Create, update, delete, and restore go through approval requests.\
 **Drafts:** open / list / get / edit / discard / collaborators / submit  
 **Requests:** generic submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
 **Modules:** list / get / patch approval policy / replace approval steps\

@@ -1,8 +1,11 @@
-from fastapi import APIRouter, Depends, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cars import service
 from app.cars.schemas import (
+    CarResponse,
     CarsCreateRequestBody,
     CarsSubmitRequestBody,
     CarsTargetRequestBody,
@@ -15,6 +18,25 @@ from app.workflow.requests.responses import request_response
 from app.workflow.requests.schemas import RequestResponse
 
 router = APIRouter(prefix="/cars", tags=["cars"])
+
+
+@router.get("", response_model=list[CarResponse])
+async def list_cars(
+    actor: Annotated[Actor, Depends(get_actor)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CarResponse]:
+    cars = await service.list_cars(session, actor)
+    return [CarResponse.model_validate(car) for car in cars]
+
+
+@router.get("/{car_id}", response_model=CarResponse)
+async def get_car(
+    car_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
+    actor: Annotated[Actor, Depends(get_actor)],
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CarResponse:
+    car = await service.get_car(session, actor, car_id)
+    return CarResponse.model_validate(car)
 
 
 @router.post(

@@ -1,6 +1,20 @@
+from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class CarResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    number_plate: str
+    manufacturer: str
+    make: str
+    status: Literal["active", "inactive"]
+    row_version: int
+    created_on: datetime
+    updated_on: datetime | None
 
 
 class CarCreatePayload(BaseModel):
