@@ -11,9 +11,9 @@ from app.identity.actor import Actor
 from app.identity.permissions import Permission
 from app.modules.models import Module
 from app.modules.policy import module_by_slug, submission_snapshot
+from app.modules.registry import get_handler
 from app.workflow.access import require_request_type
 from app.workflow.conflicts import assert_no_pending_conflict, map_unique_violation
-from app.workflow.module_handler import get_handler
 from app.workflow.payload import assert_payload_size
 from app.workflow.requests.models import ApprovalHistory, ApprovalRequest
 
@@ -30,22 +30,15 @@ async def create_submitted_request(
     base_record_version: int | None,
     payload_schema_version: int,
     request_reason: str | None,
-    payload_trusted: bool = False,
 ) -> ApprovalRequest:
-    """Insert a request (pending or auto-approved). Caller owns txn.
-
-    When payload_trusted is True, module schema validation has already
-    passed (e.g. cars create-request). Concurrency and uniqueness checks
-    still run here.
-    """
+    """Insert a pending or auto-approved request in the caller's transaction."""
     actor.require(Permission.REQUEST_SUBMIT)
     require_request_type(actor, module.slug, request_type)
     assert_payload_size(new_data)
     module, step_plan = await submission_snapshot(session, module.id)
 
     handler = get_handler(module.slug)
-    if not payload_trusted:
-        handler.validate_payload(new_data, request_type)
+    handler.validate_payload(new_data)
     await handler.lock_and_check_target(
         session,
         request_type=request_type,
@@ -108,7 +101,6 @@ async def create_submitted_request(
         base_record_version=base_record_version,
         new_data=new_data,
         actor_id=actor.id,
-        unique_key=unique_key,
     )
     now = datetime.now(UTC)
     request = ApprovalRequest(
@@ -146,48 +138,6 @@ async def create_submitted_request(
     return request
 
 
-async def submit_validated(
-    session: AsyncSession,
-    actor: Actor,
-    *,
-    module: Module,
-    request_type: str,
-    record_id: int | None,
-    old_data: dict[str, Any] | None,
-    new_data: dict[str, Any],
-    base_record_version: int | None,
-    payload_schema_version: int,
-    request_reason: str | None,
-) -> ApprovalRequest:
-    """Internal submit after a module has already validated the payload."""
-    try:
-        request = await create_submitted_request(
-            session,
-            actor,
-            module=module,
-            request_type=request_type,
-            record_id=record_id,
-            old_data=old_data,
-            new_data=new_data,
-            base_record_version=base_record_version,
-            payload_schema_version=payload_schema_version,
-            request_reason=request_reason,
-            payload_trusted=True,
-        )
-        await session.commit()
-    except DomainError:
-        await session.rollback()
-        raise
-    except IntegrityError:
-        await session.rollback()
-        raise
-
-    loaded = await session.get(ApprovalRequest, request.id)
-    if loaded is None:
-        raise DomainError("Request not found after submit", status_code=500)
-    return loaded
-
-
 async def submit_direct(
     session: AsyncSession,
     actor: Actor,
@@ -222,7 +172,6 @@ async def submit_direct(
             base_record_version=base_version,
             payload_schema_version=handler.payload_schema_version,
             request_reason=request_reason,
-            payload_trusted=False,
         )
         await session.commit()
     except DomainError:

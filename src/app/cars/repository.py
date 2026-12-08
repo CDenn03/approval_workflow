@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import text, update
+from sqlalchemy import insert, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cars.models import Car
 from app.core.errors import DomainError
+from app.db.sql import violates_constraint
+from app.workflow.conflicts import LiveUniqueKeyConflict
 
 
 async def write_car(
@@ -24,82 +27,67 @@ async def write_car(
     now = datetime.now(UTC)
 
     if request_type == "create":
-        car = Car(
-            number_plate=payload["number_plate"],
-            manufacturer=payload["manufacturer"],
-            make=payload["make"],
-            status=payload.get("status", "active"),
-            created_by_id=requester_id,
-            approved_by_id=approver_id,
-            approved_on=now,
-        )
-        session.add(car)
-        await session.flush()
-        return car.id
-
-    assert record_id is not None
-    assert base_record_version is not None
-
-    if request_type == "update":
-        result = await session.execute(
-            update(Car)
-            .where(
-                Car.id == record_id,
-                Car.row_version == base_record_version,
-                Car.deleted_at.is_(None),
-            )
+        statement = (
+            insert(Car)
             .values(
                 number_plate=payload["number_plate"],
                 manufacturer=payload["manufacturer"],
                 make=payload["make"],
                 status=payload.get("status", "active"),
-                row_version=Car.row_version + 1,
-                updated_by_id=requester_id,
-                updated_on=now,
+                created_by_id=requester_id,
                 approved_by_id=approver_id,
                 approved_on=now,
             )
-        )
-    elif request_type == "delete":
-        result = await session.execute(
-            update(Car)
-            .where(
-                Car.id == record_id,
-                Car.row_version == base_record_version,
-                Car.deleted_at.is_(None),
-            )
-            .values(
-                deleted_at=now,
-                deleted_by_id=requester_id,
-                row_version=Car.row_version + 1,
-                updated_by_id=requester_id,
-                updated_on=now,
-                approved_by_id=approver_id,
-                approved_on=now,
-            )
-        )
-    elif request_type == "restore":
-        result = await session.execute(
-            update(Car)
-            .where(
-                Car.id == record_id,
-                Car.row_version == base_record_version,
-                Car.deleted_at.is_not(None),
-            )
-            .values(
-                deleted_at=None,
-                deleted_by_id=None,
-                row_version=Car.row_version + 1,
-                updated_by_id=requester_id,
-                updated_on=now,
-                approved_by_id=approver_id,
-                approved_on=now,
-            )
+            .returning(Car.id)
         )
     else:
-        raise DomainError(f"Unsupported request type: {request_type}")
+        assert record_id is not None
+        assert base_record_version is not None
 
-    if result.rowcount != 1:
+        changes = {
+            "row_version": Car.row_version + 1,
+            "updated_by_id": requester_id,
+            "updated_on": now,
+            "approved_by_id": approver_id,
+            "approved_on": now,
+        }
+        if request_type == "update":
+            changes.update(
+                number_plate=payload["number_plate"],
+                manufacturer=payload["manufacturer"],
+                make=payload["make"],
+                status=payload.get("status", "active"),
+            )
+        elif request_type == "delete":
+            changes.update(deleted_at=now, deleted_by_id=requester_id)
+        elif request_type == "restore":
+            changes.update(deleted_at=None, deleted_by_id=None)
+        else:
+            raise DomainError(f"Unsupported request type: {request_type}")
+
+        expected_state = (
+            Car.deleted_at.is_not(None) if request_type == "restore"
+            else Car.deleted_at.is_(None)
+        )
+        statement = (
+            update(Car)
+            .where(
+                Car.id == record_id,
+                Car.row_version == base_record_version,
+                expected_state,
+            )
+            .values(**changes)
+            .returning(Car.id)
+        )
+
+    try:
+        written_id = await session.scalar(statement)
+    except IntegrityError as error:
+        if violates_constraint(error, "cars_active_plate_uk"):
+            raise LiveUniqueKeyConflict("Number plate already exists") from error
+        raise
+
+    if written_id is None:
         if on_guard_miss == "refuse":
             raise DomainError(
                 "The record has changed since this draft was opened; rebase the draft"
@@ -114,10 +102,10 @@ async def write_car(
             ),
             {
                 "module_id": module_id,
-                "record_id": record_id,
+                "record_id": written_id,
                 "expire_updates": request_type == "delete",
                 "except_id": except_request_id,
             },
         )
 
-    return record_id
+    return written_id

@@ -4,7 +4,7 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import DomainError
+from app.workflow.requests.models import ApprovalRequest
 
 
 class ModuleHandler(Protocol):
@@ -23,7 +23,7 @@ class ModuleHandler(Protocol):
     ) -> tuple[dict | None, int | None, dict]:
         """Return (old_data, base_record_version, new_data)."""
 
-    def validate_payload(self, new_data: dict[str, Any], request_type: str) -> None: ...
+    def validate_payload(self, new_data: dict[str, Any]) -> None: ...
 
     async def unique_key(
         self, session: AsyncSession, new_data: dict[str, Any]
@@ -57,31 +57,16 @@ class ModuleHandler(Protocol):
         base_record_version: int | None,
         new_data: dict[str, Any],
         actor_id: int,
-        unique_key: str,
     ) -> int: ...
 
     async def apply_request_write(
         self,
         session: AsyncSession,
         *,
-        request: Any,
+        request: ApprovalRequest,
         approver_id: int,
     ) -> int: ...
 
     async def assess_approval_target(
-        self, session: AsyncSession, request: Any
+        self, session: AsyncSession, request: ApprovalRequest
     ) -> tuple[str, str | None]: ...
-
-
-_HANDLERS: dict[str, ModuleHandler] = {}
-
-
-def register_handler(handler: ModuleHandler) -> None:
-    _HANDLERS[handler.slug] = handler
-
-
-def get_handler(slug: str) -> ModuleHandler:
-    handler = _HANDLERS.get(slug)
-    if handler is None:
-        raise DomainError(f"Unknown module: {slug}", status_code=404)
-    return handler

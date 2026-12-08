@@ -2,13 +2,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.identity.actor import Actor
 from app.modules.policy import module_slug_for
-from app.workflow.conflicts import LiveUniqueKeyConflict, map_unique_violation
-from app.workflow.module_handler import get_handler
+from app.modules.registry import get_handler
+from app.workflow.conflicts import LiveUniqueKeyConflict
 from app.workflow.requests.closure import close_without_decision
 from app.workflow.requests.models import (
     ApprovalHistory,
@@ -38,7 +37,7 @@ async def approve_last_step(
         )
         return
 
-    # Decision + record write share one savepoint so a plate race rolls
+    # Decision and record write share one savepoint so a uniqueness race rolls
     # both back together (append-only forbids deleting the decision).
     decision: ApprovalStepDecision | None = None
     record_id: int | None = None
@@ -57,20 +56,17 @@ async def approve_last_step(
             record_id = await handler.apply_request_write(
                 session, request=request, approver_id=actor.id
             )
-    except IntegrityError as error:
-        mapped = map_unique_violation(error)
-        if isinstance(mapped, LiveUniqueKeyConflict):
-            await close_without_decision(
-                session,
-                request,
-                status_value="conflicted",
-                action="conflicted",
-                reason=mapped.message,
-                actor_id=actor.id,
-                copy_draft=True,
-            )
-            return
-        raise
+    except LiveUniqueKeyConflict as error:
+        await close_without_decision(
+            session,
+            request,
+            status_value="conflicted",
+            action="conflicted",
+            reason=error.message,
+            actor_id=actor.id,
+            copy_draft=True,
+        )
+        return
 
     assert decision is not None and record_id is not None
     request.status = "approved"

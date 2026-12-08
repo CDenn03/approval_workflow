@@ -10,26 +10,14 @@ from app.core.errors import DomainError
 from app.identity.actor import Actor
 from app.identity.models import User
 from app.identity.permissions import Permission
-from app.modules.policy import module_by_slug, module_slug_for, require_active_module
+from app.modules.models import Module
+from app.modules.policy import module_by_slug, require_active_module
+from app.modules.registry import get_handler
 from app.workflow.conflicts import map_unique_violation
 from app.workflow.drafts.models import ApprovalDraft, ApprovalDraftCollaborator
-from app.workflow.module_handler import get_handler
 from app.workflow.payload import assert_payload_size, reject_reserved_keys
 from app.workflow.requests.models import ApprovalRequest
 from app.workflow.submission import create_submitted_request
-
-# Re-exports used by other modules / routers
-__all__ = [
-    "add_collaborator",
-    "discard_draft",
-    "edit_draft",
-    "get_draft",
-    "list_drafts",
-    "module_slug_for",
-    "open_draft",
-    "remove_collaborator",
-    "submit_draft",
-]
 
 
 async def _load_draft(session: AsyncSession, draft_id: int) -> ApprovalDraft:
@@ -224,10 +212,8 @@ async def submit_draft(
             raise DomainError("Draft not found", status_code=status.HTTP_404_NOT_FOUND)
         _require_owner(draft, actor)
 
-        from app.modules.models import Module
-
         module = require_active_module(
-            await session.scalar(select(Module).where(Module.id == draft.module_id))
+            await session.get(Module, draft.module_id)
         )
         request = await create_submitted_request(
             session,

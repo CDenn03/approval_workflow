@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.errors import DomainError, raise_http
 from app.identity.actor import Actor
 from app.identity.dependencies import get_actor
+from app.modules.policy import module_slug_for
 from app.workflow.drafts import service
 from app.workflow.drafts.models import ApprovalDraft
 from app.workflow.drafts.schemas import (
@@ -24,7 +24,7 @@ async def _to_response(session: AsyncSession, draft: ApprovalDraft) -> DraftResp
     return DraftResponse(
         id=draft.id,
         module_id=draft.module_id,
-        module_slug=await service.module_slug_for(session, draft.module_id),
+        module_slug=await module_slug_for(session, draft.module_id),
         owner_id=draft.owner_id,
         request_type=draft.request_type,
         record_id=draft.record_id,
@@ -48,18 +48,15 @@ async def open_draft(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> DraftResponse:
-    try:
-        draft = await service.open_draft(
-            session,
-            actor,
-            module_slug=body.module_slug,
-            request_type=body.request_type,
-            record_id=body.record_id,
-            payload=body.payload,
-            request_reason=body.request_reason,
-        )
-    except DomainError as error:
-        raise_http(error)
+    draft = await service.open_draft(
+        session,
+        actor,
+        module_slug=body.module_slug,
+        request_type=body.request_type,
+        record_id=body.record_id,
+        payload=body.payload,
+        request_reason=body.request_reason,
+    )
     return await _to_response(session, draft)
 
 
@@ -68,10 +65,7 @@ async def list_drafts(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> list[DraftResponse]:
-    try:
-        drafts = await service.list_drafts(session, actor)
-    except DomainError as error:
-        raise_http(error)
+    drafts = await service.list_drafts(session, actor)
     return [await _to_response(session, draft) for draft in drafts]
 
 
@@ -81,10 +75,7 @@ async def get_draft(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> DraftResponse:
-    try:
-        draft = await service.get_draft(session, actor, draft_id)
-    except DomainError as error:
-        raise_http(error)
+    draft = await service.get_draft(session, actor, draft_id)
     return await _to_response(session, draft)
 
 
@@ -95,16 +86,13 @@ async def edit_draft(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> DraftResponse:
-    try:
-        draft = await service.edit_draft(
-            session,
-            actor,
-            draft_id,
-            new_data=body.new_data,
-            request_reason=body.request_reason,
-        )
-    except DomainError as error:
-        raise_http(error)
+    draft = await service.edit_draft(
+        session,
+        actor,
+        draft_id,
+        new_data=body.new_data,
+        request_reason=body.request_reason,
+    )
     return await _to_response(session, draft)
 
 
@@ -114,10 +102,7 @@ async def discard_draft(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> Response:
-    try:
-        await service.discard_draft(session, actor, draft_id)
-    except DomainError as error:
-        raise_http(error)
+    await service.discard_draft(session, actor, draft_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -132,10 +117,7 @@ async def add_collaborator(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> CollaboratorResponse:
-    try:
-        row = await service.add_collaborator(session, actor, draft_id, body.user_id)
-    except DomainError as error:
-        raise_http(error)
+    row = await service.add_collaborator(session, actor, draft_id, body.user_id)
     return CollaboratorResponse.model_validate(row)
 
 
@@ -149,10 +131,7 @@ async def remove_collaborator(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> Response:
-    try:
-        await service.remove_collaborator(session, actor, draft_id, user_id)
-    except DomainError as error:
-        raise_http(error)
+    await service.remove_collaborator(session, actor, draft_id, user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -166,8 +145,5 @@ async def submit_draft(
     actor: Actor = Depends(get_actor),
     session: AsyncSession = Depends(get_db),
 ) -> RequestResponse:
-    try:
-        request = await service.submit_draft(session, actor, draft_id)
-    except DomainError as error:
-        raise_http(error)
+    request = await service.submit_draft(session, actor, draft_id)
     return await request_response(session, request)

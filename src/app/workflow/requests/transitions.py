@@ -9,8 +9,8 @@ from app.core.errors import DomainError
 from app.identity.actor import Actor
 from app.identity.permissions import Permission
 from app.modules.policy import module_slug_for
+from app.modules.registry import get_handler
 from app.workflow.conflicts import map_unique_violation
-from app.workflow.module_handler import get_handler
 from app.workflow.payload import assert_payload_size
 from app.workflow.requests.claims import require_requester
 from app.workflow.requests.closure import close_without_decision
@@ -140,7 +140,7 @@ async def edit_request(
         new_data = {**request.new_data, **(payload or {})}
         assert_payload_size(new_data)
         if request.request_type in {"create", "update"}:
-            handler.validate_payload(new_data, request.request_type)
+            handler.validate_payload(new_data)
             unique_key = await handler.unique_key(session, new_data)
             await handler.assert_unique_key_free(
                 session,

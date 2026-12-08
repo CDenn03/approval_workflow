@@ -7,7 +7,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cars.approval import CarsModuleHandler
+from app.cars.handler import CarsModuleHandler
 from app.cars.models import Car
 from app.identity.permissions import Permission
 from app.workflow.drafts.models import ApprovalDraft

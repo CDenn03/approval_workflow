@@ -8,9 +8,10 @@ from app.core.errors import DomainError
 from app.identity.actor import Actor
 from app.identity.permissions import Permission
 from app.modules.policy import module_slug_for
+from app.modules.registry import get_handler
 from app.workflow.access import require_request_type
 from app.workflow.conflicts import LiveUniqueKeyConflict, map_unique_violation
-from app.workflow.module_handler import ModuleHandler, get_handler
+from app.workflow.module_handler import ModuleHandler
 from app.workflow.requests.claims import require_requester
 from app.workflow.requests.closure import close_without_decision
 from app.workflow.requests.helpers import is_resubmittable
@@ -102,16 +103,13 @@ async def _auto_approve(
             record_id = await handler.apply_request_write(
                 session, request=request, approver_id=actor.id
             )
-    except IntegrityError as error:
-        mapped = map_unique_violation(error)
-        if not isinstance(mapped, LiveUniqueKeyConflict):
-            raise
+    except LiveUniqueKeyConflict as error:
         await close_without_decision(
             session,
             request,
             status_value="conflicted",
             action="conflicted",
-            reason=mapped.message,
+            reason=error.message,
             actor_id=actor.id,
             copy_draft=True,
         )
