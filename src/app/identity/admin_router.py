@@ -5,7 +5,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.errors import DomainError, raise_http
 from app.identity import admin
 from app.identity.actor import Actor
 from app.identity.dependencies import get_actor
@@ -82,10 +81,7 @@ async def create_role(
     actor: IdentityAdmin,
     session: Database,
 ) -> dict:
-    try:
-        return _role_summary(await admin.create_role(session, body.code, actor.id))
-    except DomainError as error:
-        raise_http(error)
+    return _role_summary(await admin.create_role(session, body.code, actor.id))
 
 
 @admin_router.put("/roles/{role_id}/permissions")
@@ -95,11 +91,8 @@ async def replace_grants(
     actor: IdentityAdmin,
     session: Database,
 ) -> dict:
-    try:
-        role = await admin.replace_grants(session, role_id, body.permissions, actor.id)
-        return {**_role_summary(role), "permissions": sorted(body.permissions)}
-    except DomainError as error:
-        raise_http(error)
+    role = await admin.replace_grants(session, role_id, body.permissions, actor.id)
+    return {**_role_summary(role), "permissions": sorted(body.permissions)}
 
 
 @admin_router.get("/users")
@@ -120,12 +113,9 @@ async def provision_user(
     actor: IdentityAdmin,
     session: Database,
 ) -> CredentialResponse:
-    try:
-        user, token = await admin.provision(session, body, actor_id=actor.id)
-        response.headers["Cache-Control"] = "no-store"
-        return CredentialResponse(user_id=user.id, token=token, purpose="activate")
-    except DomainError as error:
-        raise_http(error)
+    user, token = await admin.provision(session, body, actor_id=actor.id)
+    response.headers["Cache-Control"] = "no-store"
+    return CredentialResponse(user_id=user.id, token=token, purpose="activate")
 
 
 @admin_router.patch("/users/{user_id}")
@@ -135,17 +125,14 @@ async def change_user(
     actor: IdentityAdmin,
     session: Database,
 ) -> dict:
-    try:
-        user = await admin.change_user_access(
-            session,
-            user_id,
-            role_id=body.role_id,
-            is_enabled=body.is_enabled,
-            actor_id=actor.id,
-        )
-        return _user_summary(user)
-    except DomainError as error:
-        raise_http(error)
+    user = await admin.change_user_access(
+        session,
+        user_id,
+        role_id=body.role_id,
+        is_enabled=body.is_enabled,
+        actor_id=actor.id,
+    )
+    return _user_summary(user)
 
 
 @admin_router.post("/users/{user_id}/credential-token")
@@ -155,11 +142,8 @@ async def issue_credential(
     actor: IdentityAdmin,
     session: Database,
 ) -> CredentialResponse:
-    try:
-        token, purpose = await admin.issue_user_credential(
-            session, user_id, actor_id=actor.id
-        )
-        response.headers["Cache-Control"] = "no-store"
-        return CredentialResponse(user_id=user_id, token=token, purpose=purpose)
-    except DomainError as error:
-        raise_http(error)
+    token, purpose = await admin.issue_user_credential(
+        session, user_id, actor_id=actor.id
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return CredentialResponse(user_id=user_id, token=token, purpose=purpose)

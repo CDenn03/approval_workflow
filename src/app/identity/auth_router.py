@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.errors import DomainError, raise_http
+from app.core.errors import DomainError
 from app.identity import credentials, sessions
 from app.identity.actor import Actor
 from app.identity.dependencies import AccessCredentials, get_actor
@@ -72,18 +72,15 @@ async def login(
     response: Response,
     session: Database,
 ) -> TokenResponse:
-    try:
-        if body.use_cookie:
-            _require_browser_origin(request)
-        pair = await sessions.login(
-            session,
-            identifier=body.identifier,
-            password=body.password.get_secret_value(),
-            client_ip=_client_ip(request),
-        )
-        return _token_response(response, pair, cookie=body.use_cookie)
-    except DomainError as error:
-        raise_http(error)
+    if body.use_cookie:
+        _require_browser_origin(request)
+    pair = await sessions.login(
+        session,
+        identifier=body.identifier,
+        password=body.password.get_secret_value(),
+        client_ip=_client_ip(request),
+    )
+    return _token_response(response, pair, cookie=body.use_cookie)
 
 
 @router.post("/refresh", response_model_exclude_none=True)
@@ -93,12 +90,9 @@ async def refresh(
     session: Database,
     body: RefreshBody | None = None,
 ) -> TokenResponse:
-    try:
-        token, cookie = _read_refresh(request, body)
-        pair = await sessions.refresh(session, token)
-        return _token_response(response, pair, cookie=cookie)
-    except DomainError as error:
-        raise_http(error)
+    token, cookie = _read_refresh(request, body)
+    pair = await sessions.refresh(session, token)
+    return _token_response(response, pair, cookie=cookie)
 
 
 @router.post("/logout", status_code=204)
@@ -116,15 +110,12 @@ async def logout(
             _COOKIE, path="/auth", secure=True, httponly=True, samesite="strict"
         )
         return
-    try:
-        token, cookie = _read_refresh(request, body)
-        await sessions.logout_by_refresh(session, token)
-        if cookie:
-            response.delete_cookie(
-                _COOKIE, path="/auth", secure=True, httponly=True, samesite="strict"
-            )
-    except DomainError as error:
-        raise_http(error)
+    token, cookie = _read_refresh(request, body)
+    await sessions.logout_by_refresh(session, token)
+    if cookie:
+        response.delete_cookie(
+            _COOKIE, path="/auth", secure=True, httponly=True, samesite="strict"
+        )
 
 
 @router.post("/logout-all", status_code=204)
@@ -145,16 +136,13 @@ async def activate(
     request: Request,
     session: Database,
 ) -> None:
-    try:
-        await credentials.set_password(
-            session,
-            token=body.token.get_secret_value(),
-            password=body.password.get_secret_value(),
-            purpose="activate",
-            client_ip=_client_ip(request),
-        )
-    except DomainError as error:
-        raise_http(error)
+    await credentials.set_password(
+        session,
+        token=body.token.get_secret_value(),
+        password=body.password.get_secret_value(),
+        purpose="activate",
+        client_ip=_client_ip(request),
+    )
 
 
 @router.post("/reset-password", status_code=204)
@@ -163,13 +151,10 @@ async def reset_password(
     request: Request,
     session: Database,
 ) -> None:
-    try:
-        await credentials.set_password(
-            session,
-            token=body.token.get_secret_value(),
-            password=body.password.get_secret_value(),
-            purpose="reset",
-            client_ip=_client_ip(request),
-        )
-    except DomainError as error:
-        raise_http(error)
+    await credentials.set_password(
+        session,
+        token=body.token.get_secret_value(),
+        password=body.password.get_secret_value(),
+        purpose="reset",
+        client_ip=_client_ip(request),
+    )
