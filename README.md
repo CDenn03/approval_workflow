@@ -105,22 +105,27 @@ and an administrator who only needs cross-module reads can use
 
 - `app.workflow` owns drafts, requests, review decisions, submission, and workflow cleanup.
 - `app.identity` owns users, roles, credentials, and sessions. Other features receive an authenticated actor and apply their own rules.
-- `app.modules` owns module policy and review-step configuration. `app.cars` implements the approval handler registered in `app.main`.
+- `app.modules` owns module policy and review-step configuration. `app.cars` owns cars request validation and the approval handler registered in `app.main`.
 - `app.jobs` runs maintenance operations owned by the features. Database configuration and HTTP error handling are shared under `app.core`.
 
 Submission and approval each commit once at their workflow entry point. A handler uses the caller's database session, so record writes, request transitions, and history stay in the same transaction. Alembic remains responsible for the shared schema.
+
+Module payloads are validated by the module first. Cars create/update/delete/restore request endpoints validate, then call the internal trusted submit path so the workflow can treat the payload as already checked. Draft submit and generic `POST /requests` still validate through the handler.
 
 ## Submit paths
 
 | Path | Endpoint |
 |------|----------|
+| Cars create (preferred) | `POST /cars/requests` |
+| Cars update / delete / restore | `POST /cars/requests/update`, `/delete`, `/restore` |
 | Save WIP then submit | `POST /drafts` → `POST /drafts/{id}/submit` |
-| Direct submit (no draft) | `POST /requests` |
+| Generic direct submit | `POST /requests` |
 
 ## Main surfaces
 
+**Cars:** module-validated create/update/delete/restore requests  
 **Drafts:** open / list / get / edit / discard / collaborators / submit  
-**Requests:** direct submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
+**Requests:** generic submit, list mine, reviewer queue, get, history, decisions, comments, approve / reject / edit / withdraw / resubmit / discard  
 **Modules:** list / get / patch policy / replace steps / retire (expires open requests)  
 **Jobs (API):** expire, draft cleanup, ensure partitions, prune **dry-run only**, maintenance preview  
 **Jobs (scheduler):** Compose `scheduler` service runs supercronic on the designed cadence (`python -m app.jobs.runner …`). Destructive prune uses `MAINTENANCE_DATABASE_URL` (`approval_maint`) and appends to `PRUNE_LOG_PATH` outside the database.

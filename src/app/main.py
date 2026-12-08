@@ -4,6 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.cars.approval import CarsModuleHandler
+from app.cars.router import router as cars_router
 from app.core.errors import DomainError
 from app.identity.admin_router import admin_router
 from app.identity.auth_router import router as auth_router
@@ -18,6 +19,7 @@ register_handler(CarsModuleHandler())
 app = FastAPI(title="Approval workflow", version="0.1.0")
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(cars_router)
 app.include_router(drafts_router)
 app.include_router(requests_router)
 app.include_router(modules_router)

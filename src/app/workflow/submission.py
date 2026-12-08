@@ -30,15 +30,22 @@ async def create_submitted_request(
     base_record_version: int | None,
     payload_schema_version: int,
     request_reason: str | None,
+    payload_trusted: bool = False,
 ) -> ApprovalRequest:
-    """Validate and insert a request (pending or auto-approved). Caller owns txn."""
+    """Insert a request (pending or auto-approved). Caller owns txn.
+
+    When payload_trusted is True, module schema validation has already
+    passed (e.g. cars create-request). Concurrency and uniqueness checks
+    still run here.
+    """
     actor.require(Permission.REQUEST_SUBMIT)
     require_request_type(actor, module.slug, request_type)
     assert_payload_size(new_data)
     module, step_plan = await submission_snapshot(session, module.id)
 
     handler = get_handler(module.slug)
-    handler.validate_payload(new_data, request_type)
+    if not payload_trusted:
+        handler.validate_payload(new_data, request_type)
     await handler.lock_and_check_target(
         session,
         request_type=request_type,
@@ -139,6 +146,48 @@ async def create_submitted_request(
     return request
 
 
+async def submit_validated(
+    session: AsyncSession,
+    actor: Actor,
+    *,
+    module: Module,
+    request_type: str,
+    record_id: int | None,
+    old_data: dict[str, Any] | None,
+    new_data: dict[str, Any],
+    base_record_version: int | None,
+    payload_schema_version: int,
+    request_reason: str | None,
+) -> ApprovalRequest:
+    """Internal submit after a module has already validated the payload."""
+    try:
+        request = await create_submitted_request(
+            session,
+            actor,
+            module=module,
+            request_type=request_type,
+            record_id=record_id,
+            old_data=old_data,
+            new_data=new_data,
+            base_record_version=base_record_version,
+            payload_schema_version=payload_schema_version,
+            request_reason=request_reason,
+            payload_trusted=True,
+        )
+        await session.commit()
+    except DomainError:
+        await session.rollback()
+        raise
+    except IntegrityError:
+        await session.rollback()
+        raise
+
+    loaded = await session.get(ApprovalRequest, request.id)
+    if loaded is None:
+        raise DomainError("Request not found after submit", status_code=500)
+    return loaded
+
+
 async def submit_direct(
     session: AsyncSession,
     actor: Actor,
@@ -149,6 +198,7 @@ async def submit_direct(
     payload: dict | None,
     request_reason: str | None,
 ) -> ApprovalRequest:
+    """Generic submit: opens payload and validates via the module handler."""
     actor.require(Permission.REQUEST_SUBMIT)
     require_request_type(actor, module_slug, request_type)
     assert_payload_size(payload)
@@ -172,6 +222,7 @@ async def submit_direct(
             base_record_version=base_version,
             payload_schema_version=handler.payload_schema_version,
             request_reason=request_reason,
+            payload_trusted=False,
         )
         await session.commit()
     except DomainError:
